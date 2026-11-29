@@ -5,6 +5,7 @@ import { useToast } from '../components/Toast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Icon } from '../components/Icon';
 import { Switch } from '../components/Switch';
+import { ChangePasswordSheet } from '../components/ChangePasswordSheet';
 import pkg from '../../package.json';
 
 import { exportAllDataCsv, getBackupFileName } from '../export/csv';
@@ -50,6 +51,7 @@ export const Settings: React.FC<SettingsProps> = ({ onExportCsv }) => {
   const [settings, setSettings] = useState<SettingsType>(saved);
   const [saving, setSaving] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
   const isDirty = JSON.stringify(settings) !== JSON.stringify(saved);
   const [exporting, setExporting] = useState(false);
   const { showToast } = useToast();
@@ -258,7 +260,16 @@ export const Settings: React.FC<SettingsProps> = ({ onExportCsv }) => {
 
       <section>
         <h2 className="section-title">Account</h2>
-        <div className="card overflow-hidden">
+        <div className="card overflow-hidden divide-y divide-line">
+          <button
+            type="button"
+            onClick={() => setShowChangePassword(true)}
+            className="w-full flex items-center gap-3 px-4 min-h-[56px] text-left text-ink hover:bg-sunken/60 active:bg-sunken transition-colors"
+          >
+            <Icon name="lock" size={20} className="text-ink-2" />
+            <span className="text-[15px] flex-1">Change password</span>
+            <Icon name="chevronRight" size={16} className="text-ink-3" />
+          </button>
           <button
             type="button"
             onClick={() => setConfirmSignOut(true)}
@@ -277,12 +288,14 @@ export const Settings: React.FC<SettingsProps> = ({ onExportCsv }) => {
       <ConfirmDialog
         isOpen={confirmSignOut}
         title="Sign out?"
-        message="You'll need a new email code to sign back in."
+        message="You'll need your email and password to sign back in."
         confirmLabel="Sign out"
         isDestructive
         onConfirm={() => void handleSignOut()}
         onCancel={() => setConfirmSignOut(false)}
       />
+
+      <ChangePasswordSheet isOpen={showChangePassword} onClose={() => setShowChangePassword(false)} />
     </div>
   );
 };

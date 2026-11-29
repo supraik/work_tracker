@@ -29,9 +29,9 @@ Persists all data in a cloud Postgres database (Supabase) and is **100% free** t
    - Daily stacked bar chart (Shifts vs Events).
    - 12-month earnings/hours trend line chart with interactive jump-to-month.
 5. **Private & Secure**:
-   - Supabase Auth with 6-digit email OTP (works seamlessly in installed PWA without broken magic links).
+   - Supabase Auth with email + password. No emails are sent, so there are no rate limits or templates, and it works inside the installed PWA. The user can change their password in Settings.
    - Row Level Security (RLS) on all tables.
-   - Public signups disabled; invite-only.
+   - Public signups disabled; the owner creates the account in the Supabase dashboard.
    - Export full data backup (CSV with BOM) anytime from Settings.
 
 ---
@@ -63,9 +63,9 @@ Persists all data in a cloud Postgres database (Supabase) and is **100% free** t
    - Paste into the SQL editor and click **Run**.
 4. Configure Authentication:
    - Go to **Authentication** → **Providers** → **Email**: Ensure it is enabled.
-   - Under **Email Templates** → **Magic Link / OTP**: Ensure `{{ .Token }}` is present so the email sends the 6-digit code.
-   - Go to **Authentication** → **Users** → Click **Invite user** and enter your client's email address.
-   - Go to **Authentication** → **Settings**: Turn **OFF** "Allow new users to sign up" (ensures the app is 100% private).
+   - Go to **Authentication** → **Users** → **Add user** → **Create new user**: enter the email and a password, and tick **Auto Confirm User**. Share the password with the user; they can change it in Settings.
+   - Go to **Authentication** → **Sign In / Providers**: Turn **OFF** "Allow new users to sign up" (ensures the app is 100% private).
+   - Forgot password: open the user in **Authentication** → **Users** and set a new password.
 5. Copy API credentials:
    - Go to **Project Settings** (gear icon) → **API**.
    - Copy the **Project URL** and the **anon public key**.
