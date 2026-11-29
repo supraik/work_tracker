@@ -1,11 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import type { Entry, Settings } from '../lib/types';
 import { calculateShiftHours, checkIsOvernight } from '../lib/calc';
 import { formatCurrency, formatHoursDecimal } from '../lib/format';
-import { todayIST, timeIST } from '../lib/time';
+import { todayIST, timeIST, formatIST } from '../lib/time';
 import { saveShift, updateEventEntry, deleteEntry, checkShiftOverlap } from '../api/entries';
-import { ConfirmDialog } from './ConfirmDialog';
+import { useConfirm } from './ConfirmDialog';
+import { getSentReports } from '../api/reports';
+import { monthsOf, sentReportsForDates, sentMonthWarning } from '../lib/warnings';
 import { useToast } from './Toast';
+import { Sheet } from './Sheet';
+import { Icon } from './Icon';
 
 interface EntryFormProps {
   initialEntry?: Entry | null;
@@ -24,6 +28,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 }) => {
   const isEditing = !!initialEntry;
   const isEventDay = initialEntry?.type === 'event';
+  // A shift still running today (opened via "Edit start time"): editing it must not clock it out.
+  // A shift left open on an EARLIER day is the "forgot to clock out" case and needs an out time.
+  const isRunningShift =
+    !!initialEntry && initialEntry.type === 'shift' && !initialEntry.out_time && initialEntry.work_date >= todayIST();
 
   const [workDate, setWorkDate] = useState(todayIST());
   const [inTime, setInTime] = useState('09:30');
@@ -38,9 +46,15 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   const [previewAmount, setPreviewAmount] = useState<number>(0);
 
   const [saving, setSaving] = useState(false);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [overlapWarning, setOverlapWarning] = useState<string | null>(null);
+  const [checkingDelete, setCheckingDelete] = useState(false);
+  const { ask, dialog: confirmDialog } = useConfirm();
   const { showToast } = useToast();
+
+  /** Spec §4.6: warning text if any of these dates fall in a month already reported. */
+  const sentWarningFor = async (dates: string[]): Promise<string | null> => {
+    const reports = await getSentReports(monthsOf(dates));
+    return sentMonthWarning(sentReportsForDates(dates, reports));
+  };
 
   useEffect(() => {
     if (initialEntry) {
@@ -72,6 +86,15 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       return;
     }
 
+    if (isRunningShift) {
+      setPreviewHours(0);
+      setPreviewAmount(0);
+      if (!inTime) setPreviewError('Enter a start time');
+      else if (inTime > timeIST()) setPreviewError("Start time can't be later than now");
+      else setPreviewError(null);
+      return;
+    }
+
     try {
       if (!inTime || !outTime) {
         setPreviewError('Enter in and out times');
@@ -93,11 +116,24 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       setPreviewHours(0);
       setPreviewAmount(0);
     }
-  }, [inTime, outTime, breakMinutes, eventHours, rate, settings, isEventDay]);
+  }, [inTime, outTime, breakMinutes, eventHours, rate, settings, isEventDay, isRunningShift]);
 
-  if (!isOpen) return null;
 
-  const handleSave = async (forceSave = false) => {
+  type SaveCheck = 'sent' | 'overlap';
+
+  // Guards against overlapping saves (fast double taps): only one save runs at a time.
+  const inFlight = useRef(false);
+  const handleSave = async (skip: SaveCheck[] = []) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await doSave(skip);
+    } finally {
+      inFlight.current = false;
+    }
+  };
+
+  const doSave = async (skip: SaveCheck[]) => {
     if (previewError && !isEventDay) {
       showToast(previewError, 'error');
       return;
@@ -105,6 +141,22 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 
     setSaving(true);
     try {
+      // 1. Changing a month whose report was already sent? (old and new date, if moved)
+      if (!skip.includes('sent')) {
+        const dates = isEventDay && initialEntry ? [initialEntry.work_date] : [workDate];
+        if (initialEntry && !isEventDay) dates.push(initialEntry.work_date);
+        const warning = await sentWarningFor(dates);
+        if (warning) {
+          ask({
+            title: 'Report already sent',
+            message: warning,
+            confirmLabel: 'Save anyway',
+            onConfirm: () => void handleSave([...skip, 'sent']),
+          });
+          return;
+        }
+      }
+
       if (isEventDay && initialEntry) {
         await updateEventEntry(initialEntry.id, Number(eventHours), notes);
         showToast('Event day updated', 'success');
@@ -113,12 +165,17 @@ export const EntryForm: React.FC<EntryFormProps> = ({
         return;
       }
 
-      // Check overlap if not forced
-      if (!forceSave) {
-        const overlap = await checkShiftOverlap(workDate, inTime, outTime, initialEntry?.id);
+      // 2. Overlaps another shift that day?
+      if (!skip.includes('overlap')) {
+        const overlap = await checkShiftOverlap(workDate, inTime, isRunningShift ? timeIST() : outTime, initialEntry?.id);
         if (overlap) {
-          setOverlapWarning(overlap);
-          setSaving(false);
+          ask({
+            title: 'Overlapping shift',
+            message: `This overlaps with ${overlap} on ${formatIST(workDate, 'd MMM')}. Save anyway?`,
+            confirmLabel: 'Save anyway',
+            cancelLabel: 'Review times',
+            onConfirm: () => void handleSave([...skip, 'overlap']),
+          });
           return;
         }
       }
@@ -128,13 +185,13 @@ export const EntryForm: React.FC<EntryFormProps> = ({
         id: initialEntry?.id,
         work_date: workDate,
         in_time: inTime,
-        out_time: outTime,
-        break_minutes: Number(breakMinutes) || 0,
+        out_time: isRunningShift ? null : outTime, // keep a running shift running
+        break_minutes: isRunningShift ? initialEntry?.break_minutes || 0 : Number(breakMinutes) || 0,
         rate: activeRate,
         notes: notes.trim() || null,
       });
 
-      showToast(isEditing ? 'Shift updated' : 'Shift logged successfully', 'success');
+      showToast(isRunningShift ? 'Start time updated' : isEditing ? 'Shift updated' : 'Shift logged successfully', 'success');
       onSaved();
       onClose();
     } catch (err: unknown) {
@@ -145,251 +202,241 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   };
 
   const handleDelete = async () => {
-    if (!initialEntry) return;
+    if (!initialEntry || inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true); // disables Save and Delete while the delete runs
     try {
       await deleteEntry(initialEntry.id);
       showToast('Entry deleted', 'success');
-      setShowDeleteConfirm(false);
       onSaved();
       onClose();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Error deleting entry', 'error');
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  };
+
+  const requestDelete = async () => {
+    if (!initialEntry || checkingDelete || inFlight.current) return;
+    setCheckingDelete(true);
+    try {
+      const warning = await sentWarningFor([initialEntry.work_date]);
+      ask({
+        title: 'Delete this entry?',
+        message: warning ? `${warning} This can't be undone.` : "This can't be undone.",
+        confirmLabel: 'Delete',
+        isDestructive: true,
+        onConfirm: () => void handleDelete(),
+      });
+    } finally {
+      setCheckingDelete(false);
     }
   };
 
   const isOvernight = checkIsOvernight(inTime, outTime);
+  const title = isRunningShift ? 'Edit start time' : isEditing ? (isEventDay ? 'Edit event day' : 'Edit shift') : 'Add shift';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto space-y-4">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-            {isEditing
-              ? isEventDay
-                ? `Edit Event Day (${initialEntry?.work_date})`
-                : 'Edit Shift'
-              : 'Add Manual Shift'}
-          </h3>
-          <button
-            onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-          >
-            ✕
-          </button>
-        </div>
-
-        {/* Form Body */}
-        <div className="space-y-4">
+    <>
+      <Sheet
+        isOpen={isOpen}
+        onClose={onClose}
+        title={title}
+        subtitle={isEventDay ? `${initialEntry?.event?.name || 'Event'} · ${initialEntry?.work_date}` : undefined}
+        footer={
+          <>
+            {isEditing && (
+              <button
+                type="button"
+                onClick={() => void requestDelete()}
+                disabled={checkingDelete || saving}
+                className="btn-ghost text-danger hover:text-danger hover:bg-danger-soft"
+              >
+                <Icon name="trash" size={18} />
+                Delete
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={saving || (!!previewError && !isEventDay)}
+              onClick={() => void handleSave()}
+              className="btn-primary flex-1"
+            >
+              {saving ? 'Saving…' : isRunningShift ? 'Save start time' : isEditing ? 'Save changes' : 'Log shift'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-5">
           {isEventDay ? (
-            <div className="p-3 bg-purple-50 dark:bg-purple-950/40 rounded-xl border border-purple-200 dark:border-purple-800 text-xs text-purple-800 dark:text-purple-300">
-              Note: This day belongs to event &ldquo;{initialEntry?.event?.name || 'Event'}&rdquo;.
-              Editing its hours sets an override so future event updates will not alter this day.
-            </div>
-          ) : (
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
-                Work Date
-              </label>
-              <input
-                type="date"
-                required
-                value={workDate}
-                onChange={(e) => setWorkDate(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm"
-              />
-            </div>
-          )}
-
-          {isEventDay ? (
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
-                Hours for this Day
-              </label>
-              <input
-                type="number"
-                step="0.25"
-                min="0.25"
-                max="24"
-                value={eventHours}
-                onChange={(e) => setEventHours(parseFloat(e.target.value) || 0)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm"
-              />
-            </div>
+            <>
+              <p className="text-sm text-ink-2 leading-relaxed px-4 py-3 rounded-2xl bg-event-soft">
+                This day belongs to the event &ldquo;{initialEntry?.event?.name || 'Event'}&rdquo;. Changing its hours
+                means it will no longer follow the event&apos;s default hours.
+              </p>
+              <div>
+                <label htmlFor="ef-hours" className="label">
+                  Hours for this day
+                </label>
+                <input
+                  id="ef-hours"
+                  type="number"
+                  inputMode="decimal"
+                  step="0.25"
+                  min="0.25"
+                  max="24"
+                  value={eventHours}
+                  onChange={(e) => setEventHours(parseFloat(e.target.value) || 0)}
+                  className="input num"
+                />
+              </div>
+            </>
           ) : (
             <>
-              {/* In and Out Times */}
+              <div>
+                <label htmlFor="ef-date" className="label">
+                  Date
+                </label>
+                <input
+                  id="ef-date"
+                  type="date"
+                  required
+                  value={workDate}
+                  disabled={isRunningShift}
+                  onChange={(e) => setWorkDate(e.target.value)}
+                  className="input num disabled:opacity-60"
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
-                    In Time
+                  <label htmlFor="ef-in" className="label">
+                    In
                   </label>
                   <input
+                    id="ef-in"
                     type="time"
                     required
                     value={inTime}
                     onChange={(e) => setInTime(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm"
+                    className="input num"
                   />
                 </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                      Out Time
-                    </label>
-                    {isOvernight && (
-                      <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
-                        +1 Overnight
-                      </span>
-                    )}
+                {isRunningShift ? (
+                  <div>
+                    <span className="label">Out</span>
+                    <p className="h-12 px-4 rounded-2xl border border-dashed border-line flex items-center gap-2 text-sm text-ink-2">
+                      <span className="w-2 h-2 rounded-full bg-accent animate-breathe" aria-hidden="true" />
+                      Still running
+                    </p>
                   </div>
+                ) : (
+                <div>
+                  <label htmlFor="ef-out" className="label flex items-center justify-between">
+                    <span>Out</span>
+                    {isOvernight && <span className="tag bg-accent-soft text-accent">next day</span>}
+                  </label>
                   <input
+                    id="ef-out"
                     type="time"
                     required
                     value={outTime}
                     onChange={(e) => setOutTime(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm"
+                    className="input num"
                   />
                 </div>
+                )}
               </div>
 
-              {/* Break Minutes */}
+              {!isRunningShift && (
               <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5">
-                  Break (Minutes)
-                </label>
-                <div className="flex gap-2 mb-2 flex-wrap">
+                <span className="label">Break</span>
+                <div className="flex gap-2 flex-wrap">
                   {[0, 15, 30, 45, 60].map((mins) => (
                     <button
                       type="button"
                       key={mins}
                       onClick={() => setBreakMinutes(mins)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                        breakMinutes === mins
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      }`}
+                      aria-pressed={breakMinutes === mins}
+                      className={`chip ${breakMinutes === mins ? 'chip-active' : ''}`}
                     >
-                      {mins === 0 ? 'No Break' : `${mins}m`}
+                      {mins === 0 ? 'None' : `${mins}m`}
                     </button>
                   ))}
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    max="720"
+                    aria-label="Custom break in minutes"
+                    value={[0, 15, 30, 45, 60].includes(breakMinutes) ? '' : breakMinutes}
+                    onChange={(e) => setBreakMinutes(parseInt(e.target.value, 10) || 0)}
+                    placeholder="Other"
+                    className="input num h-10 w-24 rounded-full px-4 text-sm"
+                  />
                 </div>
-                <input
-                  type="number"
-                  min="0"
-                  max="720"
-                  value={breakMinutes}
-                  onChange={(e) => setBreakMinutes(parseInt(e.target.value, 10) || 0)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm"
-                  placeholder="Custom minutes"
-                />
               </div>
+              )}
             </>
           )}
 
-          {/* Rate Override */}
           <div>
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
-              Hourly Rate (₹) <span className="text-slate-400 font-normal lowercase">(optional)</span>
+            <label htmlFor="ef-rate" className="label">
+              Hourly rate <span className="text-ink-3 font-normal">· optional</span>
             </label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              placeholder={`Default: ₹${settings.hourly_rate}`}
-              value={rate}
-              onChange={(e) => setRate(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm"
-            />
+            <div className="relative">
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-ink-3">₹</span>
+              <input
+                id="ef-rate"
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                placeholder={String(settings.hourly_rate)}
+                value={rate}
+                onChange={(e) => setRate(e.target.value)}
+                className="input num pl-8"
+              />
+            </div>
           </div>
 
-          {/* Notes */}
           <div>
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
-              Notes (Optional)
+            <label htmlFor="ef-notes" className="label">
+              Notes <span className="text-ink-3 font-normal">· optional</span>
             </label>
             <input
+              id="ef-notes"
               type="text"
               placeholder="e.g. Overtime project support"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm"
+              className="input"
             />
           </div>
 
-          {/* Live Preview Box */}
-          <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold uppercase text-emerald-800 dark:text-emerald-300 tracking-wider">
-                Calculated Preview
+          <div className="rounded-2xl bg-sunken px-4 py-3.5 flex items-center justify-between gap-3" aria-live="polite">
+            {previewError ? (
+              <p className="text-sm text-danger">{previewError}</p>
+            ) : isRunningShift ? (
+              <p className="text-sm text-ink-2">
+                Still running · started <span className="num text-ink">{inTime}</span>. You&apos;ll pick a break when you clock out.
               </p>
-              {previewError ? (
-                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400 mt-0.5">
-                  {previewError}
-                </p>
-              ) : (
-                <p className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
-                  {formatHoursDecimal(previewHours)} hrs · {formatCurrency(previewAmount)}
-                </p>
-              )}
-            </div>
+            ) : (
+              <p className="num text-[17px] text-ink">
+                {formatHoursDecimal(previewHours)} h<span className="text-ink-3"> · </span>
+                {formatCurrency(previewAmount)}
+              </p>
+            )}
             {settings.rounding_minutes > 0 && !isEventDay && (
-              <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/60 px-2 py-1 rounded-md">
-                Rounded to {settings.rounding_minutes}m
-              </span>
+              <span className="text-xs text-ink-3 whitespace-nowrap">Rounded to {settings.rounding_minutes}m</span>
             )}
           </div>
         </div>
+      </Sheet>
 
-        {/* Action Buttons */}
-        <div className="flex gap-3 pt-2">
-          {isEditing && (
-            <button
-              type="button"
-              onClick={() => setShowDeleteConfirm(true)}
-              className="py-3 px-4 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 font-semibold text-sm hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-            >
-              Delete
-            </button>
-          )}
-
-          <button
-            type="button"
-            disabled={saving || (!!previewError && !isEventDay)}
-            onClick={() => handleSave(false)}
-            className="flex-1 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold rounded-xl shadow-md transition-colors text-sm"
-          >
-            {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Log Shift'}
-          </button>
-        </div>
-      </div>
-
-      {/* Overlap Warning Dialog */}
-      <ConfirmDialog
-        isOpen={!!overlapWarning}
-        title="Shift Overlap Warning"
-        message={`This shift overlaps with an existing shift (${overlapWarning}) on ${workDate}. Do you want to save it anyway?`}
-        confirmLabel="Save Anyway"
-        cancelLabel="Review Times"
-        onConfirm={() => {
-          setOverlapWarning(null);
-          handleSave(true);
-        }}
-        onCancel={() => setOverlapWarning(null)}
-      />
-
-      {/* Delete Confirmation Dialog */}
-      <ConfirmDialog
-        isOpen={showDeleteConfirm}
-        title="Delete Entry"
-        message="Are you sure you want to delete this entry? This action cannot be undone."
-        confirmLabel="Yes, Delete"
-        cancelLabel="Cancel"
-        isDestructive
-        onConfirm={handleDelete}
-        onCancel={() => setShowDeleteConfirm(false)}
-      />
-    </div>
+      {confirmDialog}
+    </>
   );
 };

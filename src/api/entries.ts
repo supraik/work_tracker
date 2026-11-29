@@ -1,10 +1,11 @@
 import { supabase } from '../lib/supabase';
+import { getCurrentUser } from '../lib/auth';
 import type { Entry, MonthlySummary } from '../lib/types';
 import { todayIST, timeIST, getMonthBoundsIST } from '../lib/time';
 import { timeToMinutes, isShiftTimeOverlapping } from '../lib/calc';
 
 export async function getOpenShift(): Promise<Entry | null> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return null;
 
   const { data, error } = await supabase
@@ -24,7 +25,7 @@ export async function getOpenShift(): Promise<Entry | null> {
 }
 
 export async function clockIn(customInTime?: string, customWorkDate?: string): Promise<Entry> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) throw new Error('Not authenticated');
 
   const workDate = customWorkDate || todayIST();
@@ -59,7 +60,7 @@ export async function clockOut(
   breakMinutes = 0,
   customOutTime?: string
 ): Promise<Entry> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) throw new Error('Not authenticated');
 
   const outTime = customOutTime || timeIST();
@@ -91,7 +92,7 @@ export async function clockOut(
 }
 
 export async function getTodayEntries(): Promise<Entry[]> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return [];
 
   const today = todayIST();
@@ -111,7 +112,7 @@ export async function getTodayEntries(): Promise<Entry[]> {
 }
 
 export async function getMonthEntries(monthStr: string): Promise<Entry[]> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return [];
 
   const { start, end } = getMonthBoundsIST(monthStr);
@@ -134,7 +135,7 @@ export async function getMonthEntries(monthStr: string): Promise<Entry[]> {
 }
 
 export async function getMonthlySummaries(): Promise<MonthlySummary[]> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return [];
 
   const { data, error } = await supabase
@@ -153,7 +154,7 @@ export async function getMonthlySummaries(): Promise<MonthlySummary[]> {
 }
 
 export async function getMonthMiniSummary(monthStr?: string): Promise<{ totalHours: number; totalAmount: number; daysWorked: number }> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return { totalHours: 0, totalAmount: 0, daysWorked: 0 };
 
   const currentMonth = monthStr || todayIST().slice(0, 7);
@@ -192,12 +193,12 @@ export async function saveShift(shift: {
   id?: string;
   work_date: string;
   in_time: string;
-  out_time: string;
+  out_time: string | null; // null keeps a running shift open
   break_minutes: number;
   rate?: number | null;
   notes?: string | null;
 }): Promise<Entry> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) throw new Error('Not authenticated');
 
   const payload: Record<string, unknown> = {
@@ -210,7 +211,11 @@ export async function saveShift(shift: {
     notes: shift.notes || null,
   };
 
-  if (shift.rate !== undefined && shift.rate !== null) {
+  // On update, always send rate: null means "back to the default rate" (the DB trigger
+  // fills it from settings). Omitting it would silently keep the old custom rate.
+  if (shift.id) {
+    payload.rate = shift.rate ?? null;
+  } else if (shift.rate !== undefined && shift.rate !== null) {
     payload.rate = shift.rate;
   }
 
@@ -242,7 +247,7 @@ export async function updateEventEntry(
   hours: number,
   notes?: string | null
 ): Promise<Entry> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) throw new Error('Not authenticated');
 
   const { data, error } = await supabase
@@ -266,7 +271,7 @@ export async function updateEventEntry(
 }
 
 export async function deleteEntry(entryId: string): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) throw new Error('Not authenticated');
 
   const { error } = await supabase
@@ -290,7 +295,7 @@ export async function checkShiftOverlap(
   outTime: string,
   excludeId?: string
 ): Promise<string | null> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return null;
 
   const { data } = await supabase

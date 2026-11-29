@@ -1,9 +1,10 @@
 import type { Entry } from '../lib/types';
 import { supabase } from '../lib/supabase';
+import { getCurrentUser } from '../lib/auth';
 import { todayIST } from '../lib/time';
 
 export async function exportAllDataCsv(): Promise<Blob> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) throw new Error('Not authenticated');
 
   const { data, error } = await supabase

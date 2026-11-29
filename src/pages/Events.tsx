@@ -1,17 +1,18 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import type { EventItem, Settings } from '../lib/types';
+import type { EventItem } from '../lib/types';
 import { getEvents } from '../api/events';
-import { getSettings } from '../api/settings';
+import { useSettings } from '../context/AppContext';
 import { formatIST } from '../lib/time';
 import { formatCurrency, formatHoursDecimal } from '../lib/format';
 import { EventForm } from '../components/EventForm';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { Icon } from '../components/Icon';
 import { differenceInCalendarDays, parseISO } from 'date-fns';
 
 export const Events: React.FC = () => {
   const [events, setEvents] = useState<EventItem[]>([]);
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const settings = useSettings();
   const [loading, setLoading] = useState(true);
 
   const [showAddForm, setShowAddForm] = useState(false);
@@ -19,8 +20,7 @@ export const Events: React.FC = () => {
 
   const loadData = useCallback(async () => {
     try {
-      const [s, evList] = await Promise.all([getSettings(), getEvents()]);
-      setSettings(s);
+      const [evList] = await Promise.all([getEvents()]);
       setEvents(evList);
     } catch (err: unknown) {
       console.error(err);
@@ -34,103 +34,77 @@ export const Events: React.FC = () => {
   }, [loadData]);
 
   return (
-    <div className="max-w-xl mx-auto px-4 py-5 space-y-4 pb-28">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Link
-            to="/history"
-            aria-label="Back to History"
-            className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
-          >
-            ←
-          </Link>
+    <div className="page">
+      <div>
+        <Link to="/history" aria-label="Back to History" className="icon-btn -ml-3 mb-1">
+          <Icon name="chevronLeft" size={22} />
+        </Link>
+        <div className="flex items-end justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Events</h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Multi-day assignments with fixed daily hours
-            </p>
+            <h1 className="page-title">Events</h1>
+            <p className="text-sm text-ink-3 mt-1">Multi-day work with fixed hours per day</p>
           </div>
+          <button type="button" onClick={() => setShowAddForm(true)} className="btn-primary h-11 px-4 shrink-0">
+            <Icon name="plus" size={18} />
+            New event
+          </button>
         </div>
-
-        <button
-          onClick={() => setShowAddForm(true)}
-          className="text-xs font-bold px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white shadow-md transition-colors flex items-center gap-1"
-        >
-          <span>+</span> New Event
-        </button>
       </div>
 
       {loading ? (
-        <LoadingSpinner message="Loading events..." />
+        <LoadingSpinner message="Loading events" />
       ) : events.length === 0 ? (
-        <div className="p-10 text-center rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 text-slate-400 text-sm">
-          No multi-day events created yet.
+        <div className="py-14 text-center">
+          <p className="font-display text-2xl text-ink">No events yet</p>
+          <p className="text-sm text-ink-3 mt-1">Log expos, festivals or any multi-day booking in one step.</p>
+          <button type="button" onClick={() => setShowAddForm(true)} className="btn-secondary mt-5">
+            <Icon name="plus" size={18} />
+            Create an event
+          </button>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="list">
           {events.map((event) => {
             const daysCount = differenceInCalendarDays(parseISO(event.end_date), parseISO(event.start_date)) + 1;
             const totalHours = daysCount * Number(event.hours_per_day);
-            const rate = event.rate !== null && event.rate !== undefined ? Number(event.rate) : (settings?.hourly_rate || 0);
+            const rate = event.rate !== null && event.rate !== undefined ? Number(event.rate) : settings.hourly_rate || 0;
             const totalAmount = Math.round(totalHours * rate * 100) / 100;
+            const sameDay = event.start_date === event.end_date;
 
             return (
-              <div
+              <button
+                type="button"
                 key={event.id}
                 onClick={() => setEditingEvent(event)}
-                className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-purple-500/50 hover:shadow-sm cursor-pointer transition-all space-y-2"
+                className="w-full text-left flex items-center gap-3.5 px-4 py-4 hover:bg-sunken/60 active:bg-sunken transition-colors"
               >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300">
-                      {daysCount} {daysCount === 1 ? 'day' : 'days'}
-                    </span>
-                    <h3 className="font-bold text-base text-slate-900 dark:text-white mt-1">
-                      {event.name}
-                    </h3>
-                  </div>
-
-                  <div className="text-right">
-                    <p className="font-bold text-sm text-slate-900 dark:text-white">
-                      {formatHoursDecimal(totalHours)} hrs
-                    </p>
-                    <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                      {formatCurrency(totalAmount)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between border-t border-slate-100 dark:border-slate-800/60 pt-2">
-                  <span>
-                    📅 {formatIST(event.start_date, 'dd MMM')} – {formatIST(event.end_date, 'dd MMM yyyy')}
-                  </span>
-                  <span>{event.hours_per_day} hrs/day</span>
-                </div>
-
-                {event.notes && (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    💬 {event.notes}
+                <span aria-hidden="true" className="w-1 self-stretch rounded-full bg-event" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-[15px] font-medium text-ink truncate">{event.name}</p>
+                  <p className="text-xs text-ink-3 mt-0.5">
+                    {sameDay
+                      ? formatIST(event.start_date, 'd MMM yyyy')
+                      : `${formatIST(event.start_date, 'd MMM')} – ${formatIST(event.end_date, 'd MMM yyyy')}`}
                   </p>
-                )}
-              </div>
+                  <p className="num text-xs text-ink-2 mt-1">
+                    {daysCount} {daysCount === 1 ? 'day' : 'days'} × {Number(event.hours_per_day)}h
+                  </p>
+                  {event.notes && <p className="text-xs text-ink-3 mt-1 truncate">{event.notes}</p>}
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="num text-[15px] text-ink">{formatHoursDecimal(totalHours)}h</p>
+                  <p className="num text-xs text-ink-3 mt-0.5">{formatCurrency(totalAmount)}</p>
+                </div>
+                <Icon name="chevronRight" size={16} className="text-ink-3/60 -mr-1" />
+              </button>
             );
           })}
         </div>
       )}
 
-      {/* Add Form Modal */}
-      {settings && (
-        <EventForm
-          isOpen={showAddForm}
-          settings={settings}
-          onClose={() => setShowAddForm(false)}
-          onSaved={loadData}
-        />
-      )}
+      <EventForm isOpen={showAddForm} settings={settings} onClose={() => setShowAddForm(false)} onSaved={loadData} />
 
-      {/* Edit Form Modal */}
-      {settings && editingEvent && (
+      {editingEvent && (
         <EventForm
           isOpen={!!editingEvent}
           initialEvent={editingEvent}

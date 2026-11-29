@@ -1,8 +1,9 @@
 import { supabase } from '../lib/supabase';
+import { getCurrentUser } from '../lib/auth';
 import type { EventItem } from '../lib/types';
 
 export async function getEvents(): Promise<EventItem[]> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return [];
 
   const { data, error } = await supabase
@@ -27,7 +28,7 @@ export async function createEvent(eventData: {
   rate?: number | null;
   notes?: string | null;
 }): Promise<string> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) throw new Error('Not authenticated');
 
   const { data, error } = await supabase.rpc('create_event_with_entries', {
@@ -58,7 +59,7 @@ export async function updateEvent(
     notes?: string | null;
   }
 ): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) throw new Error('Not authenticated');
 
   const { error } = await supabase.rpc('update_event_with_entries', {
@@ -78,7 +79,7 @@ export async function updateEvent(
 }
 
 export async function deleteEvent(id: string): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) throw new Error('Not authenticated');
 
   const { error } = await supabase
@@ -101,23 +102,19 @@ export async function checkEventDateConflicts(
   endDate: string,
   excludeEventId?: string
 ): Promise<string[]> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return [];
 
-  let query = supabase
+  const { data } = await supabase
     .from('entries')
     .select('work_date, event_id')
     .eq('user_id', user.id)
     .gte('work_date', startDate)
     .lte('work_date', endDate);
-
-  if (excludeEventId) {
-    query = query.neq('event_id', excludeEventId);
-  }
-
-  const { data } = await query;
   if (!data || data.length === 0) return [];
 
-  const conflictingDates = Array.from(new Set(data.map((d) => d.work_date)));
-  return conflictingDates;
+  // Exclude this event's own days in JS: a SQL `event_id <> X` filter would also
+  // drop every shift (event_id IS NULL), so edited events never saw shift conflicts.
+  const others = excludeEventId ? data.filter((d) => d.event_id !== excludeEventId) : data;
+  return Array.from(new Set(others.map((d) => d.work_date as string))).sort();
 }

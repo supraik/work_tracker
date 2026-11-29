@@ -11,50 +11,29 @@ interface StatCardProps {
   highlight?: boolean;
 }
 
-export const StatCard: React.FC<StatCardProps> = ({
-  title,
-  value,
-  subtitle,
-  comparison,
-  highlight = false,
-}) => {
-  return (
-    <div
-      className={`p-4 rounded-2xl border transition-all ${
-        highlight
-          ? 'bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/80'
-          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
-      } shadow-sm`}
-    >
-      <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-        {title}
-      </p>
-      <p className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1 tracking-tight">
-        {value}
-      </p>
+export const StatCard: React.FC<StatCardProps> = ({ title, value, subtitle, comparison, highlight = false }) => (
+  <div className={`rounded-card p-4 ${highlight ? 'bg-ink text-canvas' : 'card'}`}>
+    <p className={`text-[13px] ${highlight ? 'text-canvas/60' : 'text-ink-3'}`}>{title}</p>
+    <p className="num text-[22px] font-medium mt-2 leading-none">{value}</p>
 
-      {comparison && (
-        <div className="flex items-center gap-1 mt-1 text-xs">
-          {comparison.diffPercent > 0 ? (
-            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-              ▲ {comparison.diffPercent}%
-            </span>
-          ) : comparison.diffPercent < 0 ? (
-            <span className="font-semibold text-rose-600 dark:text-rose-400">
-              ▼ {Math.abs(comparison.diffPercent)}%
-            </span>
-          ) : (
-            <span className="text-slate-400">0%</span>
-          )}
-          <span className="text-slate-500 dark:text-slate-400 font-normal">
-            vs {comparison.prevMonthLabel}
-          </span>
-        </div>
-      )}
-
-      {subtitle && !comparison && (
-        <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">{subtitle}</p>
-      )}
-    </div>
-  );
-};
+    {comparison ? (
+      <p className={`text-xs mt-2 ${highlight ? 'text-canvas/60' : 'text-ink-3'}`}>
+        <span
+          className={`num font-medium ${
+            comparison.diffPercent > 0
+              ? highlight ? 'text-canvas' : 'text-positive'
+              : comparison.diffPercent < 0
+                ? highlight ? 'text-canvas' : 'text-danger'
+                : ''
+          }`}
+        >
+          {comparison.diffPercent > 0 ? '↑' : comparison.diffPercent < 0 ? '↓' : ''}
+          {Math.abs(comparison.diffPercent)}%
+        </span>{' '}
+        vs {comparison.prevMonthLabel}
+      </p>
+    ) : (
+      subtitle && <p className={`text-xs mt-2 ${highlight ? 'text-canvas/60' : 'text-ink-3'}`}>{subtitle}</p>
+    )}
+  </div>
+);

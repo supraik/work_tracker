@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import type { Entry, Settings, ReportItem } from '../lib/types';
+import type { Entry, ReportItem } from '../lib/types';
 import { getMonthEntries } from '../api/entries';
-import { getSettings } from '../api/settings';
+import { useSettings } from '../context/AppContext';
 import { getReportForMonth, markReportAsSent } from '../api/reports';
 import { todayIST, formatIST, formatTimeDisplay } from '../lib/time';
 import { formatCurrency, formatHoursDecimal } from '../lib/format';
 import { checkIsOvernight } from '../lib/calc';
 import { MonthPicker } from '../components/MonthPicker';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { Icon } from '../components/Icon';
+import { Switch } from '../components/Switch';
 import { useToast } from '../components/Toast';
 import { generateReportPdf } from '../export/pdf';
 import { generateReportExcel } from '../export/excel';
@@ -20,24 +22,19 @@ export const Report: React.FC = () => {
   const [currentMonth, setCurrentMonth] = useState(prevMonthDefault);
 
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const settings = useSettings();
   const [reportRecord, setReportRecord] = useState<ReportItem | null>(null);
-  const [showEarnings, setShowEarnings] = useState(true);
+  const [showEarnings, setShowEarnings] = useState(settings.show_earnings_on_report);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const { showToast } = useToast();
 
   const loadData = useCallback(async () => {
     try {
-      const [s, data, rep] = await Promise.all([
-        getSettings(),
+      const [data, rep] = await Promise.all([
         getMonthEntries(currentMonth),
         getReportForMonth(currentMonth),
       ]);
-      setSettings(s);
-      if (s) {
-        setShowEarnings(s.show_earnings_on_report);
-      }
       setEntries(data);
       setReportRecord(rep);
     } catch (err: unknown) {
@@ -106,7 +103,7 @@ export const Report: React.FC = () => {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      showToast('PDF downloaded successfully', 'success');
+      showToast('PDF downloaded', 'success');
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Error downloading PDF', 'error');
     } finally {
@@ -127,7 +124,7 @@ export const Report: React.FC = () => {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      showToast('Excel file downloaded successfully', 'success');
+      showToast('Excel file downloaded', 'success');
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Error downloading Excel', 'error');
     } finally {
@@ -139,243 +136,215 @@ export const Report: React.FC = () => {
     try {
       const updated = await markReportAsSent(currentMonth, totalHours, totalAmount);
       setReportRecord(updated);
-      showToast('Month marked as sent to employer!', 'success');
+      showToast('Marked as sent', 'success');
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Error updating status', 'error');
     }
   };
 
   const hasNotes = entries.some((e) => !!e.notes);
+  const exportDisabled = loading || generating || entries.length === 0 || !!openShift;
+  const monthDate = parseISO(`${currentMonth}-01`);
+
+  const th = 'py-2.5 px-3 font-medium text-ink-3 text-[11px] whitespace-nowrap';
+  const td = 'py-3 px-3 whitespace-nowrap';
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-5 space-y-4 pb-28">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Monthly Report</h1>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Preview and export your timesheet for your employer
-        </p>
-      </div>
+    <div className="page">
+      <div className="space-y-2">
+        <MonthPicker currentMonth={currentMonth} onChange={(m) => setCurrentMonth(m)} />
 
-      {/* Month Picker */}
-      <MonthPicker currentMonth={currentMonth} onChange={(m) => setCurrentMonth(m)} />
-
-      {/* Status Bar & Earnings Toggle */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Status:</span>
+        {/* Status line */}
+        <div className="flex items-center gap-2 flex-wrap text-sm">
           {reportRecord ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-              ✓ Sent on {formatIST(reportRecord.sent_at, 'dd MMM yyyy')}
+            <span className="inline-flex items-center gap-1.5 text-ink-2">
+              <Icon name="check" size={16} className="text-positive" strokeWidth={2} />
+              Sent on <span className="num">{formatIST(reportRecord.sent_at, 'd MMM yyyy')}</span>
             </span>
           ) : (
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            <span className="inline-flex items-center gap-2 text-ink-3">
+              <span className="w-1.5 h-1.5 rounded-full bg-ink-3" aria-hidden="true" />
               Not sent yet
             </span>
           )}
-
-          {isChangedSinceSent && (
-            <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
-              Changed since sent
-            </span>
-          )}
+          {isChangedSinceSent && <span className="tag bg-warn-soft text-warn">Changed since sent</span>}
         </div>
-
-        <label className="flex items-center gap-2 cursor-pointer self-start sm:self-auto">
-          <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Show earnings</span>
-          <input
-            type="checkbox"
-            checked={showEarnings}
-            onChange={(e) => setShowEarnings(e.target.checked)}
-            className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
-          />
-        </label>
       </div>
 
-      {/* Open Shift Blocker Warning */}
+      {/* Open Shift Blocker */}
       {openShift && (
-        <div className="p-4 bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 rounded-2xl flex items-start gap-3">
-          <span className="text-rose-600 text-xl font-bold">⚠️</span>
-          <div>
-            <p className="font-semibold text-sm text-rose-900 dark:text-rose-200">
-              Open shift detected
-            </p>
-            <p className="text-xs text-rose-700 dark:text-rose-400 mt-0.5">
-              Clock out the shift on {formatIST(openShift.work_date, 'dd MMM')} before creating or
-              sending the report.
+        <div role="alert" className="flex items-start gap-3 p-4 rounded-2xl bg-danger-soft text-danger">
+          <Icon name="alert" size={20} className="mt-0.5" />
+          <div className="text-sm">
+            <p className="font-medium">A shift is still open</p>
+            <p className="mt-0.5 opacity-90">
+              Clock out the shift on {formatIST(openShift.work_date, 'd MMM')} before creating the report.
             </p>
           </div>
         </div>
       )}
 
-      {/* Export Action Buttons */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <button
-          type="button"
-          onClick={handleSharePdf}
-          disabled={loading || generating || entries.length === 0 || !!openShift}
-          className="py-3 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold text-xs shadow-md transition-colors flex items-center justify-center gap-1.5"
-        >
-          <span>📲</span> Share PDF
+      {/* Actions */}
+      <div className="space-y-3">
+        <button type="button" onClick={handleSharePdf} disabled={exportDisabled} className="btn-primary btn-lg w-full">
+          <Icon name="share" size={20} />
+          {generating ? 'Preparing…' : 'Share PDF'}
         </button>
-
-        <button
-          type="button"
-          onClick={handleDownloadPdf}
-          disabled={loading || generating || entries.length === 0 || !!openShift}
-          className="py-3 px-3 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 text-slate-800 dark:text-slate-200 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
-        >
-          <span>📄</span> PDF
-        </button>
-
-        <button
-          type="button"
-          onClick={handleDownloadExcel}
-          disabled={loading || generating || entries.length === 0 || !!openShift}
-          className="py-3 px-3 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 text-slate-800 dark:text-slate-200 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
-        >
-          <span>📊</span> Excel
-        </button>
-
+        <div className="grid grid-cols-2 gap-3">
+          <button type="button" onClick={handleDownloadPdf} disabled={exportDisabled} className="btn-secondary">
+            <Icon name="download" size={18} />
+            PDF
+          </button>
+          <button type="button" onClick={handleDownloadExcel} disabled={exportDisabled} className="btn-secondary">
+            <Icon name="download" size={18} />
+            Excel
+          </button>
+        </div>
         <button
           type="button"
           onClick={handleMarkAsSent}
           disabled={loading || entries.length === 0 || !!openShift}
-          className="py-3 px-3 rounded-xl border border-emerald-300 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-40 text-emerald-700 dark:text-emerald-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1"
+          className="btn-outline w-full"
         >
-          <span>✓</span> Mark as Sent
+          <Icon name="check" size={18} />
+          {reportRecord ? 'Mark as sent again' : 'Mark as sent'}
         </button>
       </div>
 
-      {/* On-Screen Table Preview */}
+      {/* Earnings toggle */}
+      <div className="card flex items-center justify-between gap-4 px-4 py-3.5">
+        <div>
+          <p className="text-[15px] text-ink">Show earnings</p>
+          <p className="text-xs text-ink-3 mt-0.5">Include rate and amount columns</p>
+        </div>
+        <Switch checked={showEarnings} onChange={setShowEarnings} label="Show earnings on report" />
+      </div>
+
+      {/* Preview */}
       {loading ? (
-        <LoadingSpinner message="Generating report preview..." />
+        <LoadingSpinner message="Preparing preview" />
       ) : entries.length === 0 ? (
-        <div className="p-10 text-center rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 text-slate-400 text-sm">
-          No entries found for this month.
+        <div className="card px-6 py-14 text-center">
+          <Icon name="report" size={28} className="mx-auto text-ink-3" />
+          <p className="text-[15px] text-ink mt-3">Nothing to report</p>
+          <p className="text-sm text-ink-3 mt-1">No entries in {format(monthDate, 'MMMM yyyy')}.</p>
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-              Timesheet Preview ({entries.length} rows)
-            </span>
-            <span className="text-xs text-slate-400">Matches PDF exactly</span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-700">
-                  <th className="py-2.5 px-3">Date</th>
-                  <th className="py-2.5 px-2">Day</th>
-                  <th className="py-2.5 px-3">Type</th>
-                  <th className="py-2.5 px-2">In</th>
-                  <th className="py-2.5 px-2">Out</th>
-                  <th className="py-2.5 px-2">Break</th>
-                  <th className="py-2.5 px-3 text-right">Hours</th>
-                  {showEarnings && (
-                    <>
-                      <th className="py-2.5 px-3 text-right">Rate</th>
-                      <th className="py-2.5 px-3 text-right">Amount</th>
-                    </>
-                  )}
-                  {hasNotes && <th className="py-2.5 px-3">Notes</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sortedEntries.map((entry) => {
-                  const isShift = entry.type === 'shift';
-                  const isOvernight =
-                    isShift && entry.in_time && entry.out_time
-                      ? checkIsOvernight(entry.in_time, entry.out_time)
-                      : false;
-
-                  return (
-                    <tr
-                      key={entry.id}
-                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
-                        !isShift ? 'bg-purple-50/40 dark:bg-purple-950/20' : ''
-                      }`}
-                    >
-                      <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
-                        {formatIST(entry.work_date, 'dd MMM yyyy')}
-                      </td>
-                      <td className="py-2.5 px-2 text-slate-500">{formatIST(entry.work_date, 'EEE')}</td>
-                      <td className="py-2.5 px-3 font-medium">
-                        {isShift ? 'Shift' : `Event: ${entry.event?.name || entry.notes || 'Event'}`}
-                      </td>
-                      <td className="py-2.5 px-2 text-slate-600 dark:text-slate-300">
-                        {isShift ? formatTimeDisplay(entry.in_time) : '—'}
-                      </td>
-                      <td className="py-2.5 px-2 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {isShift ? formatTimeDisplay(entry.out_time, isOvernight) : '—'}
-                      </td>
-                      <td className="py-2.5 px-2 text-slate-500">
-                        {isShift && entry.break_minutes > 0 ? `${entry.break_minutes}m` : '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-900 dark:text-white">
-                        {formatHoursDecimal(entry.hours)}
-                      </td>
-                      {showEarnings && (
-                        <>
-                          <td className="py-2.5 px-3 text-right text-slate-500">
-                            {entry.rate != null ? `₹${entry.rate}` : '—'}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">
-                            {formatCurrency(entry.amount)}
-                          </td>
-                        </>
-                      )}
-                      {hasNotes && (
-                        <td className="py-2.5 px-3 text-slate-500 max-w-[150px] truncate">
-                          {entry.notes || ''}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Summary Box */}
-          <div className="p-5 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-            <h4 className="font-bold text-sm text-slate-900 dark:text-white">Summary</h4>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-              <div>
-                <p className="text-slate-500">Days worked:</p>
-                <p className="font-bold text-sm text-slate-900 dark:text-white">{daysWorkedCount}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Shift hours:</p>
-                <p className="font-bold text-sm text-slate-900 dark:text-white">
-                  {formatHoursDecimal(shiftHours)}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500">Event hours:</p>
-                <p className="font-bold text-sm text-slate-900 dark:text-white">
-                  {formatHoursDecimal(eventHours)}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500">Total hours:</p>
-                <p className="font-bold text-sm text-emerald-600 dark:text-emerald-400">
-                  {formatHoursDecimal(totalHours)} hrs
-                </p>
-              </div>
+        <section aria-label="Report preview">
+          <h2 className="section-title">Preview · {entries.length} rows</h2>
+          <div className="card overflow-hidden">
+            {/* Document header */}
+            <div className="px-5 pt-5 pb-4 border-b border-line">
+              <p className="font-display text-2xl text-ink leading-tight">Work Report</p>
+              <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px]">
+                <dt className="text-ink-3">Name</dt>
+                <dd className="text-ink">{settings.full_name}</dd>
+                {settings.employer_name && (
+                  <>
+                    <dt className="text-ink-3">Employer</dt>
+                    <dd className="text-ink">{settings.employer_name}</dd>
+                  </>
+                )}
+                <dt className="text-ink-3">Period</dt>
+                <dd className="text-ink">{format(monthDate, 'MMMM yyyy')}</dd>
+              </dl>
             </div>
 
-            {showEarnings && (
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex justify-between items-center">
-                <span className="font-bold text-slate-800 dark:text-slate-200">Total Amount:</span>
-                <span className="font-extrabold text-base text-emerald-600 dark:text-emerald-400">
-                  {formatCurrency(totalAmount)}
-                </span>
-              </div>
-            )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-[13px]">
+                <thead>
+                  <tr className="border-b border-line">
+                    <th className={th}>Date</th>
+                    <th className={th}>Day</th>
+                    <th className={th}>Type</th>
+                    <th className={th}>In</th>
+                    <th className={th}>Out</th>
+                    <th className={th}>Break</th>
+                    <th className={`${th} text-right`}>Hours</th>
+                    {showEarnings && (
+                      <>
+                        <th className={`${th} text-right`}>Rate</th>
+                        <th className={`${th} text-right`}>Amount</th>
+                      </>
+                    )}
+                    {hasNotes && <th className={th}>Notes</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {sortedEntries.map((entry) => {
+                    const isShift = entry.type === 'shift';
+                    const isOvernight =
+                      isShift && entry.in_time && entry.out_time
+                        ? checkIsOvernight(entry.in_time, entry.out_time)
+                        : false;
+
+                    return (
+                      <tr key={entry.id} className={!isShift ? 'bg-event-soft/40' : ''}>
+                        <td className={`${td} num text-ink`}>{formatIST(entry.work_date, 'dd MMM yyyy')}</td>
+                        <td className={`${td} text-ink-3`}>{formatIST(entry.work_date, 'EEE')}</td>
+                        <td className={`${td} text-ink`}>
+                          {isShift ? (
+                            'Shift'
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-event" aria-hidden="true" />
+                              Event: {entry.event?.name || entry.notes || 'Event'}
+                            </span>
+                          )}
+                        </td>
+                        <td className={`${td} num text-ink-2`}>{isShift ? formatTimeDisplay(entry.in_time) : '—'}</td>
+                        <td className={`${td} num text-ink-2`}>
+                          {isShift ? formatTimeDisplay(entry.out_time, isOvernight) : '—'}
+                        </td>
+                        <td className={`${td} num text-ink-3`}>
+                          {isShift && entry.break_minutes > 0 ? `${entry.break_minutes}m` : '—'}
+                        </td>
+                        <td className={`${td} num text-right text-ink`}>{formatHoursDecimal(entry.hours)}</td>
+                        {showEarnings && (
+                          <>
+                            <td className={`${td} num text-right text-ink-3`}>
+                              {entry.rate != null ? `₹${entry.rate}` : '—'}
+                            </td>
+                            <td className={`${td} num text-right text-ink`}>{formatCurrency(entry.amount)}</td>
+                          </>
+                        )}
+                        {hasNotes && <td className={`${td} text-ink-3 max-w-[160px] truncate`}>{entry.notes || ''}</td>}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Summary */}
+            <div className="px-5 py-4 border-t border-line bg-sunken/40">
+              <dl className="space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <dt className="text-ink-3">Days worked</dt>
+                  <dd className="num text-ink">{daysWorkedCount}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-ink-3">Shift hours</dt>
+                  <dd className="num text-ink">{formatHoursDecimal(shiftHours)}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-ink-3">Event hours</dt>
+                  <dd className="num text-ink">{formatHoursDecimal(eventHours)}</dd>
+                </div>
+                <div className="flex justify-between pt-2 border-t border-line">
+                  <dt className="text-ink font-medium">Total hours</dt>
+                  <dd className="num text-ink font-medium">{formatHoursDecimal(totalHours)}</dd>
+                </div>
+                {showEarnings && (
+                  <div className="flex justify-between items-baseline">
+                    <dt className="text-ink font-medium">Total amount</dt>
+                    <dd className="num text-ink text-lg font-medium">{formatCurrency(totalAmount)}</dd>
+                  </div>
+                )}
+              </dl>
+            </div>
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

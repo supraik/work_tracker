@@ -4,13 +4,41 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#059669" />
-    <meta name="description" content="Simple, efficient work hours and earnings tracker for flexible shifts and multi-day events" />
-    <title>Work Tracker — Hours & Earnings</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#F5F3EE" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0E0E0C" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Hours" />
+    <meta name="description" content="Track your work hours and earnings, and send a clean monthly report." />
+    <title>Hours</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap"
+    />
+    <style>
+      /* Inline splash: paints instantly, before any JS/CSS loads. React replaces it. */
+      html, body { background: #F5F3EE; margin: 0; }
+      @media (prefers-color-scheme: dark) { html, body { background: #0E0E0C; } .boot-mark { background: #EEEBE4 !important; } .boot-mark svg { stroke: #0E0E0C !important; } }
+      .boot { min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; }
+      .boot-mark { width: 56px; height: 56px; border-radius: 18px; background: #181714; display: flex; align-items: center; justify-content: center; animation: boot-pulse 1.8s ease-in-out infinite; }
+      @keyframes boot-pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(.95); } }
+    </style>
   </head>
-  <body class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 antialiased selection:bg-emerald-500 selection:text-white">
-    <div id="root"></div>
+  <body>
+    <div id="root">
+      <div class="boot" aria-label="Loading">
+        <div class="boot-mark">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#F5F3EE" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.5" />
+            <path d="M12 7.5V12l3 2" />
+          </svg>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

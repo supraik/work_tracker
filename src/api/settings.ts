@@ -1,8 +1,9 @@
 import { supabase } from '../lib/supabase';
+import { getCurrentUser } from '../lib/auth';
 import type { Settings } from '../lib/types';
 
 export async function getSettings(): Promise<Settings | null> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return null;
 
   const { data, error } = await supabase
@@ -45,7 +46,7 @@ export async function getSettings(): Promise<Settings | null> {
 }
 
 export async function updateSettings(updates: Partial<Settings>): Promise<Settings> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) throw new Error('Not authenticated');
 
   const { data, error } = await supabase

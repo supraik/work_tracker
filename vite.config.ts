@@ -14,7 +14,7 @@ export default defineConfig({
         short_name: 'Hours',
         description: 'Track daily work hours and earnings',
         theme_color: '#059669',
-        background_color: '#ffffff',
+        background_color: '#f8fafc',
         display: 'standalone',
         orientation: 'portrait',
         icons: [

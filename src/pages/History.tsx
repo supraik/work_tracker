@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import type { Entry, Settings, ReportItem } from '../lib/types';
+import type { Entry, ReportItem } from '../lib/types';
 import { getMonthEntries } from '../api/entries';
-import { getSettings } from '../api/settings';
+import { useSettings } from '../context/AppContext';
 import { getReportForMonth } from '../api/reports';
 import { todayIST, formatIST } from '../lib/time';
 import { formatCurrency, formatHoursDecimal } from '../lib/format';
@@ -11,11 +11,12 @@ import { EntryListItem } from '../components/EntryListItem';
 import { EntryForm } from '../components/EntryForm';
 import { EventForm } from '../components/EventForm';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { Icon } from '../components/Icon';
 
 export const History: React.FC = () => {
   const [currentMonth, setCurrentMonth] = useState(todayIST().slice(0, 7));
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const settings = useSettings();
   const [sentReport, setSentReport] = useState<ReportItem | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -27,12 +28,10 @@ export const History: React.FC = () => {
 
   const loadData = useCallback(async () => {
     try {
-      const [s, data, rep] = await Promise.all([
-        getSettings(),
+      const [data, rep] = await Promise.all([
         getMonthEntries(currentMonth),
         getReportForMonth(currentMonth),
       ]);
-      setSettings(s);
       setEntries(data);
       setSentReport(rep);
     } catch (err: unknown) {
@@ -60,136 +59,131 @@ export const History: React.FC = () => {
   const totalHours = entries.reduce((acc, curr) => acc + (Number(curr.hours) || 0), 0);
   const totalAmount = entries.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
 
+  const daysWorked = datesSorted.filter((d) => groupedEntries[d].some((e) => e.hours !== null)).length;
+
   return (
-    <div className="max-w-xl mx-auto px-4 py-5 space-y-4 pb-28">
-      {/* Top Header & Events Link */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">History</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">Review past shifts and events</p>
-        </div>
-        <Link
-          to="/events"
-          className="text-xs font-semibold px-3 py-1.5 rounded-xl border border-purple-300 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 transition-colors flex items-center gap-1"
-        >
-          <span>✨</span> Manage Events
-        </Link>
+    <div className="page">
+      <div>
+        <MonthPicker currentMonth={currentMonth} onChange={(m) => setCurrentMonth(m)} />
+        <p className="num text-[15px] text-ink-2 mt-2">
+          {formatHoursDecimal(totalHours)} h<span className="text-ink-3"> · </span>
+          {formatCurrency(totalAmount)}
+          <span className="text-ink-3 font-sans">
+            {' '}
+            · {daysWorked} {daysWorked === 1 ? 'day' : 'days'}
+          </span>
+        </p>
+        {sentReport && (
+          <p className="text-[13px] text-ink-3 mt-1.5 flex items-center gap-1.5">
+            <Icon name="check" size={14} className="text-positive" />
+            Report sent {formatIST(sentReport.sent_at, 'd MMM yyyy')}. Changes here will differ from what you sent.
+          </p>
+        )}
       </div>
 
-      {/* Month Picker */}
-      <MonthPicker currentMonth={currentMonth} onChange={(m) => setCurrentMonth(m)} />
+      <Link
+        to="/events"
+        className="card flex items-center gap-3.5 px-4 py-3.5 hover:bg-sunken/60 active:bg-sunken transition-colors"
+      >
+        <span className="w-9 h-9 rounded-full bg-event-soft text-event flex items-center justify-center">
+          <Icon name="event" size={18} />
+        </span>
+        <span className="flex-1">
+          <span className="block text-[15px] font-medium text-ink">Events</span>
+          <span className="block text-xs text-ink-3">Multi-day work with fixed hours</span>
+        </span>
+        <Icon name="chevronRight" size={16} className="text-ink-3" />
+      </Link>
 
-      {/* Sent Month Warning Banner */}
-      {sentReport && (
-        <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300">
-          <span>ℹ️</span>
-          <span>
-            You already sent this month&apos;s report on {formatIST(sentReport.sent_at, 'dd MMM yyyy')}.
-          </span>
-        </div>
-      )}
-
-      {/* Entries List */}
       {loading ? (
-        <LoadingSpinner message="Loading entries..." />
+        <LoadingSpinner message="Loading entries" />
       ) : datesSorted.length === 0 ? (
-        <div className="p-10 text-center rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 text-slate-400 text-sm">
-          No entries found for this month.
+        <div className="py-14 text-center">
+          <p className="font-display text-2xl text-ink">Nothing logged</p>
+          <p className="text-sm text-ink-3 mt-1">No shifts or events this month.</p>
+          <button type="button" onClick={() => setShowAddShift(true)} className="btn-secondary mt-5">
+            <Icon name="plus" size={18} />
+            Add a shift
+          </button>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-6">
           {datesSorted.map((dateStr) => {
             const dayEntries = groupedEntries[dateStr];
             const dayHours = dayEntries.reduce((sum, e) => sum + (Number(e.hours) || 0), 0);
             return (
-              <div key={dateStr} className="space-y-1.5">
-                <div className="flex items-center justify-between px-1">
-                  <span className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                    {formatIST(dateStr, 'EEE, dd MMM yyyy')}
-                  </span>
-                  <span className="text-xs font-semibold text-slate-500">
-                    {formatHoursDecimal(dayHours)} hrs
-                  </span>
+              <section key={dateStr}>
+                <div className="section-title flex items-center justify-between">
+                  <span>{formatIST(dateStr, 'EEE d MMM')}</span>
+                  <span className="num">{formatHoursDecimal(dayHours)}h</span>
                 </div>
-                <div className="space-y-1.5">
+                <div className="list">
                   {dayEntries.map((entry) => (
-                    <EntryListItem
-                      key={entry.id}
-                      entry={entry}
-                      onSelect={(selected) => setEditingEntry(selected)}
-                    />
+                    <EntryListItem key={entry.id} entry={entry} onSelect={(selected) => setEditingEntry(selected)} />
                   ))}
                 </div>
-              </div>
+              </section>
             );
           })}
 
-          {/* Month Total Card */}
-          <div className="bg-slate-100 dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 flex items-center justify-between mt-6">
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                Month Total ({entries.length} {entries.length === 1 ? 'entry' : 'entries'})
-              </p>
-              <p className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">
-                {formatHoursDecimal(totalHours)} hrs
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Earnings</p>
-              <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                {formatCurrency(totalAmount)}
-              </p>
-            </div>
+          <div className="flex items-baseline justify-between px-1 pt-2 border-t border-line">
+            <span className="text-[13px] text-ink-3 pt-3">
+              Month total · {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+            </span>
+            <span className="num text-[15px] text-ink">
+              {formatHoursDecimal(totalHours)} h · {formatCurrency(totalAmount)}
+            </span>
           </div>
         </div>
       )}
 
-      {/* Floating Action Button */}
-      <div className="fixed bottom-20 right-4 sm:right-auto sm:left-1/2 sm:translate-x-56 z-30">
+      {/* Floating add button + menu */}
+      {showFabMenu && (
+        <div className="fixed inset-0 z-30 bg-canvas/60 backdrop-blur-[2px] animate-fade-in" onClick={() => setShowFabMenu(false)} />
+      )}
+      <div className="fixed z-40 right-5 sm:right-[calc(50%-17rem)] bottom-[calc(6.5rem+env(safe-area-inset-bottom))] flex flex-col items-end gap-2">
         {showFabMenu && (
-          <div className="mb-2 flex flex-col gap-2 items-end animate-in fade-in slide-in-from-bottom-2 duration-150">
+          <div className="card p-1.5 flex flex-col min-w-[180px] shadow-dock animate-slide-up" role="menu">
             <button
-              onClick={() => {
-                setShowFabMenu(false);
-                setShowAddEvent(true);
-              }}
-              className="px-4 py-2 bg-purple-600 text-white rounded-xl text-xs font-bold shadow-lg flex items-center gap-1.5 hover:bg-purple-700"
-            >
-              <span>✨</span> + Add Event
-            </button>
-            <button
+              type="button"
+              role="menuitem"
               onClick={() => {
                 setShowFabMenu(false);
                 setShowAddShift(true);
               }}
-              className="px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold shadow-lg flex items-center gap-1.5 hover:bg-emerald-700"
+              className="flex items-center gap-3 h-12 px-3 rounded-2xl text-[15px] text-ink hover:bg-sunken"
             >
-              <span>⏱</span> + Add Shift
+              <Icon name="today" size={19} />
+              Shift
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setShowFabMenu(false);
+                setShowAddEvent(true);
+              }}
+              className="flex items-center gap-3 h-12 px-3 rounded-2xl text-[15px] text-ink hover:bg-sunken"
+            >
+              <Icon name="event" size={19} className="text-event" />
+              Event
             </button>
           </div>
         )}
-
         <button
+          type="button"
           onClick={() => setShowFabMenu((prev) => !prev)}
-          aria-label="Add new entry"
-          className="w-14 h-14 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xl shadow-emerald-600/30 flex items-center justify-center text-2xl font-bold transition-all"
+          aria-label={showFabMenu ? 'Close menu' : 'Add entry'}
+          aria-expanded={showFabMenu}
+          className="w-14 h-14 rounded-full bg-ink text-canvas shadow-dock flex items-center justify-center transition-transform active:scale-95"
         >
-          {showFabMenu ? '✕' : '+'}
+          <Icon name="plus" size={24} strokeWidth={1.8} className={`transition-transform duration-200 ${showFabMenu ? 'rotate-45' : ''}`} />
         </button>
       </div>
 
-      {/* Add Shift Modal */}
-      {settings && (
-        <EntryForm
-          isOpen={showAddShift}
-          settings={settings}
-          onClose={() => setShowAddShift(false)}
-          onSaved={loadData}
-        />
-      )}
+      <EntryForm isOpen={showAddShift} settings={settings} onClose={() => setShowAddShift(false)} onSaved={loadData} />
 
-      {/* Edit Entry Modal */}
-      {settings && editingEntry && (
+      {editingEntry && (
         <EntryForm
           isOpen={!!editingEntry}
           initialEntry={editingEntry}
@@ -199,15 +193,7 @@ export const History: React.FC = () => {
         />
       )}
 
-      {/* Add Event Modal */}
-      {settings && (
-        <EventForm
-          isOpen={showAddEvent}
-          settings={settings}
-          onClose={() => setShowAddEvent(false)}
-          onSaved={loadData}
-        />
-      )}
+      <EventForm isOpen={showAddEvent} settings={settings} onClose={() => setShowAddEvent(false)} onSaved={loadData} />
     </div>
   );
 };

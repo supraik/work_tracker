@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import type { Entry, MonthlySummary } from '../lib/types';
 import { getMonthEntries, getMonthlySummaries } from '../api/entries';
-import { todayIST, formatIST, getMonthBoundsIST } from '../lib/time';
+import { todayIST, formatIST } from '../lib/time';
 import { formatCurrency, formatHoursDecimal } from '../lib/format';
+import { useThemeColors } from '../lib/useThemeColors';
 import { MonthPicker } from '../components/MonthPicker';
 import { StatCard } from '../components/StatCard';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { Icon } from '../components/Icon';
 import { subMonths, parseISO, format, getDaysInMonth } from 'date-fns';
 import {
   BarChart,
@@ -14,7 +16,6 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  Legend,
   ResponsiveContainer,
   LineChart,
   Line,
@@ -36,6 +37,10 @@ interface MonthlyTrendData {
   earnings: number;
 }
 
+const TooltipCard: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="bg-surface border border-line rounded-xl px-3 py-2.5 text-xs space-y-1 shadow-sm">{children}</div>
+);
+
 export const Dashboard: React.FC = () => {
   const [currentMonth, setCurrentMonth] = useState(todayIST().slice(0, 7));
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -43,6 +48,7 @@ export const Dashboard: React.FC = () => {
   const [prevMonthSummary, setPrevMonthSummary] = useState<{ hours: number; amount: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [trendMetric, setTrendMetric] = useState<'earnings' | 'hours'>('earnings');
+  const c = useThemeColors();
 
   const loadData = useCallback(async () => {
     try {
@@ -164,179 +170,161 @@ export const Dashboard: React.FC = () => {
     });
   }
 
-  return (
-    <div className="max-w-xl mx-auto px-4 py-5 space-y-5 pb-28">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Dashboard</h1>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Monthly insights, earnings trends, and workload charts
-        </p>
-      </div>
+  // Accessible text summaries
+  const busiestDay = dailyChartData.reduce<DailyChartData | null>(
+    (best, d) => (d.totalHours > 0 && (!best || d.totalHours > best.totalHours) ? d : best),
+    null,
+  );
+  const dailySummaryText =
+    totalHours > 0
+      ? `${formatHoursDecimal(totalHours)} hours across ${daysWorked} days.${
+          busiestDay ? ` Busiest day: ${formatIST(busiestDay.dateStr, 'd MMM')} with ${busiestDay.totalHours} hours.` : ''
+        }`
+      : 'No hours logged this month.';
+  const trendSummaryText = monthlyTrendData
+    .map((m) => `${m.monthLabel}: ${trendMetric === 'earnings' ? formatCurrency(m.earnings) : `${m.hours} hours`}`)
+    .join(', ');
 
-      {/* Month Picker */}
+  const splitTotal = shiftHours + eventHours;
+  const shiftPct = splitTotal > 0 ? (shiftHours / splitTotal) * 100 : 0;
+
+  const axisTick = { fontSize: 10, fill: c['ink-3'], fontFamily: '"Geist Mono", ui-monospace, monospace' };
+
+  return (
+    <div className="page">
       <MonthPicker currentMonth={currentMonth} onChange={(m) => setCurrentMonth(m)} />
 
       {loading ? (
-        <LoadingSpinner message="Calculating analytics..." />
+        <LoadingSpinner message="Crunching numbers" />
       ) : (
         <>
           {/* Stat Cards (2x2 Grid) */}
           <div className="grid grid-cols-2 gap-3">
             <StatCard
-              title="Total Hours"
-              value={`${formatHoursDecimal(totalHours)} hrs`}
-              comparison={
-                hoursDiffPercent !== null
-                  ? { diffPercent: hoursDiffPercent, prevMonthLabel }
-                  : null
-              }
-            />
-
-            <StatCard
-              title="Total Earnings"
+              title="Earnings"
               value={formatCurrency(totalAmount)}
               highlight
-              comparison={
-                earningsDiffPercent !== null
-                  ? { diffPercent: earningsDiffPercent, prevMonthLabel }
-                  : null
-              }
+              comparison={earningsDiffPercent !== null ? { diffPercent: earningsDiffPercent, prevMonthLabel } : null}
             />
-
             <StatCard
-              title="Days Worked"
-              value={`${daysWorked} days`}
-              subtitle={`${daysInMonthCount - daysWorked} days off`}
+              title="Hours"
+              value={`${formatHoursDecimal(totalHours)}h`}
+              comparison={hoursDiffPercent !== null ? { diffPercent: hoursDiffPercent, prevMonthLabel } : null}
             />
-
-            <StatCard
-              title="Avg Hours / Day"
-              value={`${formatHoursDecimal(avgHoursPerDay)} hrs`}
-              subtitle="Per working day"
-            />
+            <StatCard title="Days worked" value={`${daysWorked}`} subtitle={`${daysInMonthCount - daysWorked} days off`} />
+            <StatCard title="Avg per day" value={`${formatHoursDecimal(avgHoursPerDay)}h`} subtitle="On days worked" />
           </div>
 
-          {/* Split Summary: Shifts vs Events */}
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
-            <h2 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-              Workload Split
-            </h2>
-
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 rounded-2xl border border-emerald-100 dark:border-emerald-900">
-                <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-                  ⏱ Shifts
-                </span>
-                <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">
-                  {formatHoursDecimal(shiftHours)} hrs
+          {/* Split: Shifts vs Events */}
+          <section className="card p-5">
+            <h2 className="text-[13px] text-ink-3">Shifts vs events</h2>
+            <div
+              className="mt-3 flex h-2 rounded-full overflow-hidden bg-sunken"
+              role="img"
+              aria-label={`Shifts ${formatHoursDecimal(shiftHours)} hours, events ${formatHoursDecimal(eventHours)} hours`}
+            >
+              {splitTotal > 0 && (
+                <>
+                  <span className="bg-ink h-full transition-all duration-500" style={{ width: `${shiftPct}%` }} />
+                  <span className="bg-event h-full transition-all duration-500" style={{ width: `${100 - shiftPct}%` }} />
+                </>
+              )}
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-4">
+              <div>
+                <p className="flex items-center gap-2 text-[13px] text-ink-2">
+                  <span className="w-2 h-2 rounded-full bg-ink" aria-hidden="true" /> Shifts
                 </p>
-                <p className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
-                  {formatCurrency(shiftAmount)}
-                </p>
+                <p className="num text-[17px] text-ink mt-1">{formatHoursDecimal(shiftHours)}h</p>
+                <p className="num text-xs text-ink-3">{formatCurrency(shiftAmount)}</p>
               </div>
-
-              <div className="p-3 bg-purple-50 dark:bg-purple-950/40 rounded-2xl border border-purple-100 dark:border-purple-900">
-                <span className="text-[11px] font-semibold text-purple-800 dark:text-purple-300">
-                  ✨ Events
-                </span>
-                <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">
-                  {formatHoursDecimal(eventHours)} hrs
+              <div>
+                <p className="flex items-center gap-2 text-[13px] text-ink-2">
+                  <span className="w-2 h-2 rounded-full bg-event" aria-hidden="true" /> Events
                 </p>
-                <p className="text-xs text-purple-600 dark:text-purple-400 font-semibold">
-                  {formatCurrency(eventAmount)}
-                </p>
+                <p className="num text-[17px] text-ink mt-1">{formatHoursDecimal(eventHours)}h</p>
+                <p className="num text-xs text-ink-3">{formatCurrency(eventAmount)}</p>
               </div>
             </div>
-          </div>
+          </section>
 
           {/* Daily Stacked Bar Chart */}
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                Daily Hours Distribution
-              </h2>
-              <span className="text-xs text-slate-400">
-                {formatIST(getMonthBoundsIST(currentMonth).start, 'MMMM yyyy')}
-              </span>
+          <section className="card p-5">
+            <div className="flex items-baseline justify-between">
+              <h2 className="text-[13px] text-ink-3">Hours per day</h2>
+              <div className="flex items-center gap-3 text-[11px] text-ink-3" aria-hidden="true">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-ink" /> Shift
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-event" /> Event
+                </span>
+              </div>
             </div>
+            <p className="sr-only">{dailySummaryText}</p>
 
-            <div className="h-56 w-full pt-2">
+            <div className="h-52 w-full mt-4" aria-hidden="true">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={dailyChartData} margin={{ top: 5, right: 5, left: -25, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                  <XAxis dataKey="day" tick={{ fontSize: 10 }} />
-                  <YAxis tick={{ fontSize: 10 }} />
+                <BarChart data={dailyChartData} margin={{ top: 4, right: 0, left: -28, bottom: 0 }} barCategoryGap="22%">
+                  <CartesianGrid vertical={false} stroke={c.line} />
+                  <XAxis dataKey="day" tick={axisTick} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={8} />
+                  <YAxis tick={axisTick} tickLine={false} axisLine={false} allowDecimals={false} />
                   <Tooltip
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    cursor={{ fill: c.sunken }}
                     content={({ active, payload }) => {
                       if (active && payload && payload.length) {
                         const data = payload[0].payload as DailyChartData;
                         return (
-                          <div className="bg-slate-900 text-white p-2.5 rounded-xl shadow-xl text-xs space-y-1">
-                            <p className="font-bold text-slate-200">
-                              {formatIST(data.dateStr, 'dd MMM yyyy')}
+                          <TooltipCard>
+                            <p className="font-medium text-ink">{formatIST(data.dateStr, 'EEE, d MMM')}</p>
+                            <p className="num text-ink-2">Shift {data.shiftHours}h · Event {data.eventHours}h</p>
+                            <p className="num text-ink pt-1 border-t border-line">
+                              {data.totalHours}h · {formatCurrency(data.totalEarnings)}
                             </p>
-                            <p>Shift: {data.shiftHours} hrs</p>
-                            <p>Event: {data.eventHours} hrs</p>
-                            <p className="font-bold text-emerald-400 border-t border-slate-700 pt-1">
-                              Total: {data.totalHours} hrs · {formatCurrency(data.totalEarnings)}
-                            </p>
-                          </div>
+                          </TooltipCard>
                         );
                       }
                       return null;
                     }}
                   />
-                  <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
-                  <Bar dataKey="shiftHours" name="Shift Hours" stackId="a" fill="#059669" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="eventHours" name="Event Hours" stackId="a" fill="#9333ea" radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="shiftHours" name="Shift" stackId="a" fill={c.ink} radius={[0, 0, 0, 0]} />
+                  <Bar dataKey="eventHours" name="Event" stackId="a" fill={c.event} radius={[3, 3, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
-          </div>
+          </section>
 
-          {/* 12-Month Progression Trend Line Chart */}
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
+          {/* 12-Month Trend */}
+          <section className="card p-5">
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                  Monthly Trend
-                </h2>
-                <p className="text-[11px] text-slate-400">Tap any point to jump to that month</p>
+                <h2 className="text-[13px] text-ink-3">Monthly trend</h2>
+                <p className="text-[11px] text-ink-3/80 mt-0.5">Tap a point to open that month</p>
               </div>
-
-              <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setTrendMetric('earnings')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
-                    trendMetric === 'earnings'
-                      ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-sm'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  Earnings
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTrendMetric('hours')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
-                    trendMetric === 'hours'
-                      ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-sm'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  Hours
-                </button>
+              <div className="flex p-1 rounded-full bg-sunken" role="tablist" aria-label="Trend metric">
+                {(['earnings', 'hours'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="tab"
+                    aria-selected={trendMetric === m}
+                    onClick={() => setTrendMetric(m)}
+                    className={`h-8 px-3.5 rounded-full text-xs font-medium transition-colors ${
+                      trendMetric === m ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'
+                    }`}
+                  >
+                    {m === 'earnings' ? 'Earnings' : 'Hours'}
+                  </button>
+                ))}
               </div>
             </div>
+            <p className="sr-only">{trendSummaryText}</p>
 
-            <div className="h-52 w-full pt-2">
+            <div className="h-48 w-full mt-4" aria-hidden="true">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart
                   data={monthlyTrendData}
-                  margin={{ top: 5, right: 10, left: -20, bottom: 0 }}
+                  margin={{ top: 8, right: 8, left: -20, bottom: 0 }}
                   // eslint-disable-next-line @typescript-eslint/no-explicit-any
                   onClick={(e: any) => {
                     if (e && e.activePayload && e.activePayload.length) {
@@ -347,23 +335,21 @@ export const Dashboard: React.FC = () => {
                     }
                   }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                  <XAxis dataKey="monthLabel" tick={{ fontSize: 10 }} />
-                  <YAxis tick={{ fontSize: 10 }} />
+                  <CartesianGrid vertical={false} stroke={c.line} />
+                  <XAxis dataKey="monthLabel" tick={axisTick} tickLine={false} axisLine={false} />
+                  <YAxis tick={axisTick} tickLine={false} axisLine={false} />
                   <Tooltip
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    cursor={{ stroke: c.line }}
                     content={({ active, payload }) => {
                       if (active && payload && payload.length) {
                         const data = payload[0].payload as MonthlyTrendData;
                         return (
-                          <div className="bg-slate-900 text-white p-2.5 rounded-xl shadow-xl text-xs space-y-1 cursor-pointer">
-                            <p className="font-bold text-slate-200">{data.monthLabel}</p>
-                            <p>Hours: {data.hours} hrs</p>
-                            <p className="font-bold text-emerald-400">
-                              Earnings: {formatCurrency(data.earnings)}
-                            </p>
-                            <p className="text-[10px] text-slate-400 pt-1">Tap to view month</p>
-                          </div>
+                          <TooltipCard>
+                            <p className="font-medium text-ink">{data.monthLabel}</p>
+                            <p className="num text-ink-2">{data.hours}h</p>
+                            <p className="num text-ink">{formatCurrency(data.earnings)}</p>
+                            <p className="text-[10px] text-ink-3 pt-1">Tap to view month</p>
+                          </TooltipCard>
                         );
                       }
                       return null;
@@ -372,15 +358,35 @@ export const Dashboard: React.FC = () => {
                   <Line
                     type="monotone"
                     dataKey={trendMetric === 'earnings' ? 'earnings' : 'hours'}
-                    stroke={trendMetric === 'earnings' ? '#059669' : '#3b82f6'}
-                    strokeWidth={3}
-                    dot={{ r: 4, strokeWidth: 2, fill: '#fff' }}
-                    activeDot={{ r: 6 }}
+                    stroke={c.ink}
+                    strokeWidth={2}
+                    dot={(props: { cx?: number; cy?: number; payload?: MonthlyTrendData; index?: number }) => {
+                      const isCurrent = props.payload?.monthKey === currentMonth;
+                      return (
+                        <circle
+                          key={`dot-${props.index}`}
+                          cx={props.cx}
+                          cy={props.cy}
+                          r={isCurrent ? 5 : 3}
+                          fill={isCurrent ? c.accent : c.surface}
+                          stroke={isCurrent ? c.accent : c.ink}
+                          strokeWidth={2}
+                        />
+                      );
+                    }}
+                    activeDot={{ r: 6, fill: c.ink, stroke: c.surface, strokeWidth: 2 }}
                   />
                 </LineChart>
               </ResponsiveContainer>
             </div>
-          </div>
+          </section>
+
+          {totalHours === 0 && (
+            <p className="flex items-center justify-center gap-2 text-sm text-ink-3">
+              <Icon name="insights" size={16} />
+              No hours logged in {format(parseISO(`${currentMonth}-01`), 'MMMM')} yet.
+            </p>
+          )}
         </>
       )}
     </div>

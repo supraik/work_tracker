@@ -1,158 +1,260 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { useToast } from '../components/Toast';
+import { BrandMark, Icon } from '../components/Icon';
 
-interface LoginProps {
-  onLoginSuccess: () => void;
-}
+const RESEND_SECONDS = 30;
+const CODE_LENGTH = 6;
 
-export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
+type Step = 'email' | 'code' | 'success';
+
+export const Login: React.FC = () => {
   const [email, setEmail] = useState('');
-  const [otp, setOtp] = useState('');
-  const [step, setStep] = useState<'email' | 'otp'>('email');
-  const [loading, setLoading] = useState(false);
-  const { showToast } = useToast();
+  const [code, setCode] = useState('');
+  const [step, setStep] = useState<Step>('email');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [resendIn, setResendIn] = useState(0);
+  const codeRef = useRef<HTMLInputElement>(null);
+  const lastTried = useRef('');
 
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email.trim()) return;
+  const normalizedEmail = email.trim().toLowerCase();
 
-    setLoading(true);
+  // Resend countdown
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const t = setTimeout(() => setResendIn((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendIn]);
+
+  const sendCode = async () => {
+    if (!normalizedEmail || busy) return;
+    if (!navigator.onLine) {
+      setError("You're offline. Connect to the internet and try again.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
     try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email: email.trim().toLowerCase(),
-        options: {
-          shouldCreateUser: false, // Disallow new public signups
-        },
+      const { error: err } = await supabase.auth.signInWithOtp({
+        email: normalizedEmail,
+        options: { shouldCreateUser: false }, // private app: no public sign-ups
       });
-
-      if (error) {
-        if (error.message.includes('Signups not allowed') || error.message.includes('User not found')) {
-          showToast('This app is private. Please ask your administrator for access.', 'error');
+      if (err) {
+        const msg = err.message.toLowerCase();
+        if (msg.includes('signup') || msg.includes('not found') || msg.includes('not allowed')) {
+          setError("This email doesn't have access. This app is private.");
+        } else if (err.status === 429 || msg.includes('rate') || msg.includes('seconds')) {
+          setError('Too many attempts. Please wait a minute and try again.');
         } else {
-          showToast('Could not send code. Please verify your email or connection.', 'error');
+          setError("Couldn't send the code. Check the email address and try again.");
         }
         return;
       }
-
-      setStep('otp');
-      showToast('A 6-digit verification code was sent to your email.', 'success');
+      setCode('');
+      lastTried.current = '';
+      setStep('code');
+      setResendIn(RESEND_SECONDS);
+      setTimeout(() => codeRef.current?.focus(), 50);
     } catch {
-      showToast('Connection error. Please try again.', 'error');
+      setError("Can't reach the server. Try again in a minute.");
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
 
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!otp.trim()) return;
-
-    setLoading(true);
+  const verifyCode = async (token: string) => {
+    if (token.length !== CODE_LENGTH || busy) return;
+    lastTried.current = token;
+    setBusy(true);
+    setError(null);
     try {
-      const { data, error } = await supabase.auth.verifyOtp({
-        email: email.trim().toLowerCase(),
-        token: otp.trim(),
+      const { data, error: err } = await supabase.auth.verifyOtp({
+        email: normalizedEmail,
+        token,
         type: 'email',
       });
-
-      if (error || !data.session) {
-        showToast('Invalid or expired code. Please check and try again.', 'error');
+      if (err || !data.session) {
+        setError("That code didn't work. Check it or request a new one.");
+        setBusy(false);
+        setTimeout(() => codeRef.current?.select(), 50);
         return;
       }
-
-      showToast('Logged in successfully!', 'success');
-      onLoginSuccess();
+      // Success: the AppProvider picks up the new session and swaps in the
+      // app. Keep a calm "signing in" state on screen until it does.
+      setStep('success');
     } catch {
-      showToast('Verification failed. Please try again.', 'error');
-    } finally {
-      setLoading(false);
+      setError("Can't reach the server. Try again in a minute.");
+      setBusy(false);
     }
   };
 
+  // Auto-verify as soon as all 6 digits are entered (typed, pasted or autofilled)
+  useEffect(() => {
+    if (step === 'code' && code.length === CODE_LENGTH && code !== lastTried.current) {
+      void verifyCode(code);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, step]);
+
+  const spinner = <span className="w-4 h-4 border-[1.5px] border-canvas/30 border-t-canvas rounded-full animate-spin" aria-hidden="true" />;
+
   return (
-    <div className="min-h-screen flex flex-col justify-center items-center px-4 py-8 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <div className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl shadow-xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800">
-        <div className="text-center mb-8">
-          <div className="w-14 h-14 bg-emerald-100 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-inner">
-            <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight">Work Tracker</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Sign in to track your shifts and earnings
+    <div className="min-h-[100dvh] flex flex-col bg-canvas text-ink px-6 pt-safe pb-safe">
+      <div className="flex-1 flex flex-col justify-center w-full max-w-sm mx-auto py-10">
+        <div className="mb-10 animate-fade-in">
+          <BrandMark size={48} />
+          <h1 className="font-display text-[44px] leading-[1.02] tracking-tight mt-8">
+            {step === 'email' && <>Your hours,<br /><span className="italic text-ink-2">kept simply.</span></>}
+            {step === 'code' && <>Check your<br /><span className="italic text-ink-2">inbox.</span></>}
+            {step === 'success' && <>Welcome<br /><span className="italic text-ink-2">back.</span></>}
+          </h1>
+          <p className="text-[15px] text-ink-2 mt-4 leading-relaxed">
+            {step === 'email' && "Sign in with your email. We'll send you a 6-digit code, no password needed."}
+            {step === 'code' && (
+              <>
+                We sent a code to <span className="text-ink font-medium break-all">{normalizedEmail}</span>
+              </>
+            )}
+            {step === 'success' && 'Opening your day…'}
           </p>
         </div>
 
-        {step === 'email' ? (
-          <form onSubmit={handleSendOtp} className="space-y-4">
-            <div>
-              <label htmlFor="email" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5">
-                Email Address
-              </label>
-              <input
-                id="email"
-                type="email"
-                required
-                autoFocus
-                placeholder="name@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-base"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading || !email.trim()}
-              className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold rounded-xl shadow-md transition-colors text-base"
-            >
-              {loading ? 'Sending Code...' : 'Send 6-digit Code'}
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={handleVerifyOtp} className="space-y-4">
-            <div>
-              <div className="flex justify-between items-center mb-1.5">
-                <label htmlFor="otp" className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                  6-Digit Verification Code
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setStep('email')}
-                  className="text-xs text-emerald-600 dark:text-emerald-400 hover:underline"
-                >
-                  Change email
-                </button>
-              </div>
-              <input
-                id="otp"
-                type="text"
-                pattern="[0-9]*"
-                maxLength={6}
-                required
-                autoFocus
-                placeholder="123456"
-                value={otp}
-                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
-                className="w-full px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-center text-2xl tracking-widest font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 text-center">
-                Code sent to <span className="font-medium text-slate-700 dark:text-slate-300">{email}</span>
-              </p>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading || otp.length < 6}
-              className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold rounded-xl shadow-md transition-colors text-base"
-            >
-              {loading ? 'Verifying...' : 'Verify & Enter'}
+        {step === 'email' && (
+          <form
+            key="email"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendCode();
+            }}
+            className="space-y-3 animate-slide-up"
+          >
+            <label htmlFor="email" className="sr-only">
+              Email
+            </label>
+            <input
+              id="email"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              required
+              autoFocus
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setError(null);
+              }}
+              aria-invalid={!!error}
+              aria-describedby={error ? 'login-error' : undefined}
+              className="input h-14"
+            />
+            {error && <ErrorText>{error}</ErrorText>}
+            <button type="submit" disabled={busy || !normalizedEmail} className="btn-primary btn-lg w-full">
+              {busy ? spinner : null}
+              {busy ? 'Sending code' : 'Continue'}
+              {!busy && <Icon name="arrowRight" size={18} />}
             </button>
           </form>
         )}
+
+        {step === 'code' && (
+          <form
+            key="code"
+            onSubmit={(e) => {
+              e.preventDefault();
+              lastTried.current = '';
+              void verifyCode(code);
+            }}
+            className="space-y-3 animate-slide-up"
+          >
+            <label htmlFor="otp" className="sr-only">
+              6-digit code
+            </label>
+            <div className="relative">
+              <input
+                ref={codeRef}
+                id="otp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]*"
+                maxLength={CODE_LENGTH}
+                autoFocus
+                value={code}
+                disabled={busy}
+                onChange={(e) => {
+                  setCode(e.target.value.replace(/\D/g, '').slice(0, CODE_LENGTH));
+                  setError(null);
+                }}
+                aria-invalid={!!error}
+                aria-describedby={error ? 'login-error' : undefined}
+                className="absolute inset-0 w-full h-full opacity-0 z-10 caret-transparent outline-none focus-visible:outline-none"
+              />
+              {/* Visual code boxes; the real input sits invisibly on top */}
+              <div className="grid grid-cols-6 gap-2" aria-hidden="true">
+                {Array.from({ length: CODE_LENGTH }).map((_, i) => {
+                  const filled = i < code.length;
+                  const active = i === code.length && !busy;
+                  return (
+                    <div
+                      key={i}
+                      className={`h-16 rounded-2xl flex items-center justify-center num text-2xl transition-all duration-150 ${
+                        error ? 'bg-danger-soft text-danger' : filled ? 'bg-surface border border-line' : 'bg-sunken'
+                      } ${active ? 'ring-[1.5px] ring-ink bg-surface' : ''}`}
+                    >
+                      {code[i] ?? ''}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            {error && <ErrorText>{error}</ErrorText>}
+            <button type="submit" disabled={busy || code.length < CODE_LENGTH} className="btn-primary btn-lg w-full">
+              {busy && spinner}
+              {busy ? 'Verifying' : 'Verify'}
+            </button>
+            <div className="flex items-center justify-between text-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('email');
+                  setError(null);
+                }}
+                className="btn-ghost -ml-3"
+              >
+                Change email
+              </button>
+              <button
+                type="button"
+                disabled={resendIn > 0 || busy}
+                onClick={() => void sendCode()}
+                className="btn-ghost -mr-3 text-ink tabular-nums disabled:opacity-100 disabled:text-ink-3"
+              >
+                {resendIn > 0 ? `Resend in ${resendIn}s` : 'Resend code'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {step === 'success' && (
+          <div className="flex items-center gap-3 animate-fade-in" role="status">
+            <span className="w-10 h-10 rounded-full bg-ink text-canvas flex items-center justify-center animate-pop">
+              <Icon name="check" size={20} strokeWidth={2} />
+            </span>
+            <span className="text-[15px] text-ink-2">Signed in</span>
+          </div>
+        )}
       </div>
+      <p className="text-center text-xs text-ink-3 pb-6">Private workspace · access by invitation</p>
     </div>
   );
 };
+
+const ErrorText: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <p id="login-error" role="alert" className="text-sm text-danger px-1">
+    {children}
+  </p>
+);

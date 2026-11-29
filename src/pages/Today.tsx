@@ -1,23 +1,43 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import type { Entry, Settings } from '../lib/types';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import type { Entry } from '../lib/types';
 import { getOpenShift, clockIn, clockOut, getTodayEntries, getMonthMiniSummary } from '../api/entries';
-import { getSettings } from '../api/settings';
-import { todayIST, timeIST, formatIST } from '../lib/time';
+import { useSettings } from '../context/AppContext';
+import { todayIST, timeIST, formatIST, elapsedSecondsIST, formatClock } from '../lib/time';
+import { calculateShiftHours } from '../lib/calc';
 import { formatCurrency, formatHoursDecimal } from '../lib/format';
 import { EntryListItem } from '../components/EntryListItem';
 import { EntryForm } from '../components/EntryForm';
 import { EventForm } from '../components/EventForm';
-import { LoadingSpinner } from '../components/LoadingSpinner';
+import { DayTimeline } from '../components/DayTimeline';
+import { Sheet } from '../components/Sheet';
+import { Icon } from '../components/Icon';
+import { Skeleton } from '../components/LoadingSpinner';
 import { useToast } from '../components/Toast';
+import { useOnline } from '../lib/useOnline';
+
+const BREAK_CHIPS = [0, 15, 30, 45, 60];
+
+/** Ticks every second; returns the current Date. */
+function useNow(intervalMs = 1000): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
 
 export const Today: React.FC = () => {
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const settings = useSettings();
+  const online = useOnline();
+  const now = useNow();
+  const { showToast } = useToast();
+
   const [openShift, setOpenShift] = useState<Entry | null>(null);
   const [todayEntries, setTodayEntries] = useState<Entry[]>([]);
   const [monthSummary, setMonthSummary] = useState({ totalHours: 0, totalAmount: 0 });
   const [loading, setLoading] = useState(true);
 
-  // Modals & Sheets
   const [showManualForm, setShowManualForm] = useState(false);
   const [showEventForm, setShowEventForm] = useState(false);
   const [editingEntry, setEditingEntry] = useState<Entry | null>(null);
@@ -27,79 +47,41 @@ export const Today: React.FC = () => {
   const [clockingIn, setClockingIn] = useState(false);
   const [clockingOut, setClockingOut] = useState(false);
 
-  // Live timer state
-  const [elapsedText, setElapsedText] = useState('0h 00m');
-  const { showToast } = useToast();
-
   const loadData = useCallback(async () => {
     try {
-      const [s, oShift, tEntries, mSummary] = await Promise.all([
-        getSettings(),
+      const [oShift, tEntries, mSummary] = await Promise.all([
         getOpenShift(),
         getTodayEntries(),
         getMonthMiniSummary(),
       ]);
-      setSettings(s);
       setOpenShift(oShift);
       setTodayEntries(tEntries);
       setMonthSummary(mSummary);
-      if (s) {
-        setSelectedBreak(s.default_break_minutes || 0);
-      }
     } catch (err: unknown) {
       console.error(err);
+      showToast("Couldn't load today. Check your connection.", 'error');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
-
-  // Running timer for open shift
-  useEffect(() => {
-    if (!openShift || !openShift.in_time) return;
-
-    const updateTimer = () => {
-      try {
-        const inParts = openShift.in_time!.split(':');
-        const inHours = parseInt(inParts[0], 10);
-        const inMins = parseInt(inParts[1], 10);
-
-        const now = timeIST();
-        const nowParts = now.split(':');
-        const nowHours = parseInt(nowParts[0], 10);
-        const nowMins = parseInt(nowParts[1], 10);
-
-        let diffMins = nowHours * 60 + nowMins - (inHours * 60 + inMins);
-        // If open shift started on a previous day or crossed midnight
-        const isPrevDay = openShift.work_date < todayIST();
-        if (isPrevDay) {
-          diffMins += 1440;
-        } else if (diffMins < 0) {
-          diffMins += 1440;
-        }
-
-        const h = Math.floor(Math.max(0, diffMins) / 60);
-        const m = Math.max(0, diffMins) % 60;
-        setElapsedText(`${h}h ${m < 10 ? '0' : ''}${m}m`);
-      } catch {
-        setElapsedText('0h 00m');
-      }
+    // Refresh when the app returns to the foreground (e.g. reopened next morning)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') loadData();
     };
-
-    updateTimer();
-    const interval = setInterval(updateTimer, 10000); // refresh every 10s
-    return () => clearInterval(interval);
-  }, [openShift]);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [loadData]);
 
   const handleClockIn = async () => {
     if (clockingIn) return;
     setClockingIn(true);
     try {
       const entry = await clockIn();
-      setOpenShift(entry);
+      setOpenShift(entry); // optimistic: switch the UI immediately
+      if (navigator.vibrate) navigator.vibrate(12);
       showToast(`Clocked in at ${timeIST()}`, 'success');
       loadData();
     } catch (err: unknown) {
@@ -109,13 +91,39 @@ export const Today: React.FC = () => {
     }
   };
 
+  const openClockOut = () => {
+    setSelectedBreak(settings.default_break_minutes || 0);
+    setCustomBreak(BREAK_CHIPS.includes(settings.default_break_minutes || 0) ? '' : String(settings.default_break_minutes));
+    setShowClockOutSheet(true);
+  };
+
+  const breakMins = customBreak !== '' ? parseInt(customBreak, 10) || 0 : selectedBreak;
+
+  // Live preview of what clocking out right now would record
+  let preview: { hours: number; amount: number } | null = null;
+  let previewError: string | null = null;
+  if (openShift?.in_time) {
+    try {
+      const r = calculateShiftHours(
+        openShift.in_time,
+        timeIST(now),
+        breakMins,
+        settings.rounding_minutes,
+        Number(openShift.rate ?? settings.hourly_rate),
+      );
+      preview = { hours: r.hours, amount: r.amount };
+    } catch (e) {
+      previewError = e instanceof Error ? e.message : 'Check the break length';
+    }
+  }
+
   const handleConfirmClockOut = async () => {
-    if (!openShift || clockingOut) return;
+    if (!openShift || clockingOut || previewError) return;
     setClockingOut(true);
     try {
-      const breakMins = customBreak !== '' ? parseInt(customBreak, 10) || 0 : selectedBreak;
       const completed = await clockOut(openShift.id, breakMins);
-      showToast(`Clocked out — ${completed.hours} hrs`, 'success');
+      if (navigator.vibrate) navigator.vibrate([10, 40, 10]);
+      showToast(`Clocked out · ${formatHoursDecimal(completed.hours)} h logged`, 'success');
       setShowClockOutSheet(false);
       setOpenShift(null);
       loadData();
@@ -126,261 +134,216 @@ export const Today: React.FC = () => {
     }
   };
 
-  if (loading) {
-    return <LoadingSpinner message="Loading your day..." />;
-  }
+  const todayDateStr = todayIST(now);
 
-  const todayDateStr = todayIST();
-  const formattedTodayHeader = formatIST(todayDateStr, 'EEEE, dd MMM');
-  const isForgotToClockOut = openShift && openShift.work_date < todayDateStr;
+  // Reload when the IST date rolls over while the screen is open (midnight),
+  // so "today" entries and "<Month> so far" totals switch with the header.
+  const shownDate = useRef(todayDateStr);
+  useEffect(() => {
+    if (shownDate.current === todayDateStr) return;
+    shownDate.current = todayDateStr;
+    loadData();
+  }, [todayDateStr, loadData]);
+
+  const isForgotToClockOut = !!openShift && openShift.work_date < todayDateStr;
+  const nowMinutes = (() => {
+    const [h, m] = timeIST(now).split(':');
+    return parseInt(h, 10) * 60 + parseInt(m, 10);
+  })();
+  const elapsed = openShift?.in_time ? elapsedSecondsIST(openShift.work_date, openShift.in_time, now) : 0;
+  const todaysShiftsForTimeline = todayEntries.filter((e) => e.work_date === todayDateStr);
 
   return (
-    <div className="max-w-xl mx-auto px-4 py-5 space-y-5 pb-24">
-      {/* Date Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-            Today
-          </p>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
-            {formattedTodayHeader}
-          </h1>
-        </div>
-      </div>
+    <div className="page">
+      {/* Date */}
+      <header>
+        <p className="text-[15px] text-ink-3">{formatIST(todayDateStr, 'EEEE')}</p>
+        <h1 className="page-title">{formatIST(todayDateStr, 'd MMMM')}</h1>
+      </header>
 
-      {/* Forgot to Clock Out Warning Banner */}
-      {isForgotToClockOut && (
-        <div className="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-2xl flex items-start gap-3">
-          <div className="text-amber-600 text-xl font-bold">⚠️</div>
-          <div className="flex-1 text-sm">
-            <p className="font-semibold text-amber-900 dark:text-amber-200">
-              You didn&apos;t clock out on {formatIST(openShift.work_date, 'EEE dd MMM')}.
-            </p>
-            <p className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
-              Please set the out-time to close that shift before logging new entries.
-            </p>
-            <button
-              onClick={() => setEditingEntry(openShift)}
-              className="mt-2 text-xs font-bold text-amber-800 dark:text-amber-300 underline"
-            >
-              Set out-time now &rarr;
-            </button>
-          </div>
-        </div>
+      {/* Forgot to clock out */}
+      {isForgotToClockOut && openShift && (
+        <button
+          type="button"
+          onClick={() => setEditingEntry(openShift)}
+          className="w-full text-left flex items-start gap-3 p-4 rounded-card bg-warn-soft text-warn animate-slide-up"
+        >
+          <Icon name="alert" size={20} className="mt-0.5" />
+          <span className="flex-1">
+            <span className="block text-[15px] font-medium">
+              You didn&apos;t clock out on {formatIST(openShift.work_date, 'EEE d MMM')}
+            </span>
+            <span className="block text-sm opacity-80 mt-0.5">Tap to set the out time</span>
+          </span>
+          <Icon name="chevronRight" size={18} className="mt-0.5" />
+        </button>
       )}
 
-      {/* Main Clock Card */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-sm text-center">
-        {openShift ? (
-          <div className="space-y-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs font-semibold">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
-              Shift in progress
-            </div>
-
-            <div>
-              <p className="text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-                {elapsedText}
+      {/* Clock */}
+      {loading ? (
+        <Skeleton className="h-[264px] !rounded-card" />
+      ) : (
+        <section className="card p-6 animate-fade-in" aria-label="Clock">
+          {openShift ? (
+            <>
+              <div className="flex items-center gap-2 text-sm text-ink-2">
+                <span className="w-2 h-2 rounded-full bg-accent animate-breathe" aria-hidden="true" />
+                On the clock since <span className="num text-ink">{openShift.in_time?.slice(0, 5)}</span>
+              </div>
+              <p className="num text-[64px] leading-none font-light text-ink mt-5 mb-6" role="timer" aria-live="off">
+                {formatClock(elapsed)}
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Clocked in at <span className="font-semibold">{openShift.in_time?.slice(0, 5)}</span>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-ink-2">
+                {todaysShiftsForTimeline.length > 0 ? 'Back at it?' : 'Ready when you are'}
               </p>
-            </div>
-
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => setShowClockOutSheet(true)}
-                disabled={clockingOut}
-                className="w-full py-4 px-6 bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white font-bold rounded-2xl shadow-lg shadow-rose-600/20 text-lg transition-all"
-              >
-                Clock Out
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditingEntry(openShift)}
-                className="mt-2 text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 underline"
-              >
-                Edit in-time
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              Ready to begin work? Tap below to start your shift.
-            </p>
-
-            <button
-              type="button"
-              onClick={handleClockIn}
-              disabled={clockingIn}
-              className="w-full py-5 px-6 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold rounded-2xl shadow-lg shadow-emerald-600/20 text-xl transition-all"
-            >
-              {clockingIn ? 'Clocking In...' : 'Clock In'}
-            </button>
-
-            {/* Secondary Buttons */}
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowManualForm(true)}
-                className="py-3 px-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
-              >
-                <span>+</span> Add manually
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowEventForm(true)}
-                className="py-3 px-3 rounded-xl border border-purple-200 dark:border-purple-900/60 hover:bg-purple-50 dark:hover:bg-purple-950/30 text-purple-700 dark:text-purple-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
-              >
-                <span>+</span> Add event
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Mini Month Summary Card */}
-      <div className="bg-slate-100 dark:bg-slate-900/60 rounded-2xl p-4 border border-slate-200 dark:border-slate-800/80 flex items-center justify-between">
-        <div>
-          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-            {formatIST(todayDateStr, 'MMMM yyyy')} So Far
-          </p>
-          <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">
-            {formatHoursDecimal(monthSummary.totalHours)} hrs worked
-          </p>
-        </div>
-        <div className="text-right">
-          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-            Earnings
-          </p>
-          <p className="text-base font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-            {formatCurrency(monthSummary.totalAmount)}
-          </p>
-        </div>
-      </div>
-
-      {/* Today's Entries Section */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
-            Today&apos;s Logs ({todayEntries.length})
-          </h2>
-          {openShift && (
-            <button
-              onClick={() => setShowManualForm(true)}
-              className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold hover:underline"
-            >
-              + Manual entry
-            </button>
+              <p className="num text-[64px] leading-none font-light text-ink mt-5 mb-6">{timeIST(now)}</p>
+            </>
           )}
-        </div>
 
-        {todayEntries.length === 0 ? (
-          <div className="p-6 text-center rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 text-slate-400 text-sm">
-            No shifts logged yet today.
+          <DayTimeline entries={todaysShiftsForTimeline} nowMinutes={nowMinutes} />
+
+          <div className="mt-6">
+            {openShift ? (
+              <div className="space-y-1">
+                <button type="button" onClick={openClockOut} disabled={!online} className="btn-primary btn-lg w-full">
+                  Clock out
+                </button>
+                <button type="button" onClick={() => setEditingEntry(openShift)} className="btn-ghost w-full text-sm">
+                  Edit start time
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={handleClockIn}
+                disabled={clockingIn || !online}
+                className="btn-primary btn-lg w-full"
+              >
+                {clockingIn ? 'Clocking in…' : 'Clock in'}
+              </button>
+            )}
           </div>
+        </section>
+      )}
+
+      {/* Quick actions */}
+      <div className="grid grid-cols-2 gap-3">
+        <button type="button" onClick={() => setShowManualForm(true)} disabled={!online} className="btn-secondary">
+          <Icon name="plus" size={18} /> Add shift
+        </button>
+        <button type="button" onClick={() => setShowEventForm(true)} disabled={!online} className="btn-secondary">
+          <Icon name="event" size={18} /> Add event
+        </button>
+      </div>
+
+      {/* Month so far */}
+      <section aria-label="This month">
+        <h2 className="section-title">{formatIST(todayDateStr, 'MMMM')} so far</h2>
+        <div className="card grid grid-cols-2 divide-x divide-line">
+          <div className="p-4">
+            <p className="text-[13px] text-ink-3">Hours</p>
+            <p className="num text-2xl text-ink mt-1.5">{loading ? '—' : formatHoursDecimal(monthSummary.totalHours)}</p>
+          </div>
+          <div className="p-4">
+            <p className="text-[13px] text-ink-3">Earned</p>
+            <p className="num text-2xl text-ink mt-1.5">{loading ? '—' : formatCurrency(monthSummary.totalAmount)}</p>
+          </div>
+        </div>
+      </section>
+
+      {/* Today's entries */}
+      <section aria-label="Today's entries">
+        <h2 className="section-title">Today</h2>
+        {loading ? (
+          <Skeleton className="h-16 !rounded-card" />
+        ) : todayEntries.length === 0 ? (
+          <p className="card px-4 py-5 text-sm text-ink-3 text-center">Nothing logged yet today.</p>
         ) : (
-          <div className="space-y-2">
+          <div className="list">
             {todayEntries.map((entry) => (
-              <EntryListItem
-                key={entry.id}
-                entry={entry}
-                onSelect={(selected) => setEditingEntry(selected)}
-              />
+              <EntryListItem key={entry.id} entry={entry} onSelect={(selected) => setEditingEntry(selected)} />
             ))}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Clock Out Break Sheet */}
-      {showClockOutSheet && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white">Break taken?</h3>
-              <button
-                onClick={() => setShowClockOutSheet(false)}
-                className="text-slate-400 hover:text-slate-600 text-lg"
-              >
-                ✕
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Select break duration to deduct from this shift:
-            </p>
-
-            <div className="grid grid-cols-3 gap-2">
-              {[0, 15, 30, 45, 60].map((mins) => (
-                <button
-                  type="button"
-                  key={mins}
-                  onClick={() => {
-                    setSelectedBreak(mins);
-                    setCustomBreak('');
-                  }}
-                  className={`py-2.5 px-2 rounded-xl text-xs font-semibold border transition-all ${
-                    selectedBreak === mins && customBreak === ''
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {mins === 0 ? 'No Break' : `${mins} mins`}
-                </button>
-              ))}
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                Or custom minutes:
-              </label>
-              <input
-                type="number"
-                min="0"
-                max="720"
-                placeholder="e.g. 20"
-                value={customBreak}
-                onChange={(e) => setCustomBreak(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm"
-              />
-            </div>
-
-            <div className="pt-2 flex gap-3">
-              <button
-                type="button"
-                onClick={() => setShowClockOutSheet(false)}
-                className="flex-1 py-3 px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold text-sm"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmClockOut}
-                disabled={clockingOut}
-                className="flex-1 py-3 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md"
-              >
-                {clockingOut ? 'Saving...' : 'Confirm Clock Out'}
-              </button>
-            </div>
-          </div>
+      {/* Clock-out sheet */}
+      <Sheet
+        isOpen={showClockOutSheet}
+        onClose={() => setShowClockOutSheet(false)}
+        title="Clock out"
+        subtitle={
+          openShift?.in_time && (
+            <span className="num">
+              {openShift.in_time.slice(0, 5)} → {timeIST(now)}
+            </span>
+          )
+        }
+        footer={
+          <button
+            type="button"
+            onClick={handleConfirmClockOut}
+            disabled={clockingOut || !!previewError}
+            className="btn-primary btn-lg w-full"
+          >
+            {clockingOut ? 'Saving…' : 'Confirm'}
+          </button>
+        }
+      >
+        <p className="label">Break taken</p>
+        <div className="flex flex-wrap gap-2">
+          {BREAK_CHIPS.map((mins) => (
+            <button
+              type="button"
+              key={mins}
+              aria-pressed={selectedBreak === mins && customBreak === ''}
+              onClick={() => {
+                setSelectedBreak(mins);
+                setCustomBreak('');
+              }}
+              className={`chip num ${selectedBreak === mins && customBreak === '' ? 'chip-active' : ''}`}
+            >
+              {mins === 0 ? 'None' : `${mins}m`}
+            </button>
+          ))}
         </div>
-      )}
-
-      {/* Manual Entry Form */}
-      {settings && (
-        <EntryForm
-          isOpen={showManualForm}
-          settings={settings}
-          onClose={() => setShowManualForm(false)}
-          onSaved={loadData}
+        <label htmlFor="custom-break" className="label mt-5">
+          Or enter minutes
+        </label>
+        <input
+          id="custom-break"
+          type="number"
+          inputMode="numeric"
+          min="0"
+          max="720"
+          placeholder="e.g. 20"
+          value={customBreak}
+          onChange={(e) => setCustomBreak(e.target.value)}
+          className="input num"
         />
-      )}
 
-      {/* Edit Entry Form */}
-      {settings && editingEntry && (
+        <div className="mt-5 rounded-2xl bg-sunken px-4 py-3.5 flex items-center justify-between" aria-live="polite">
+          {previewError ? (
+            <span className="text-sm text-danger">{previewError}</span>
+          ) : (
+            preview && (
+              <>
+                <span className="text-sm text-ink-2">You&apos;ll log</span>
+                <span className="num text-ink">
+                  {formatHoursDecimal(preview.hours)} h <span className="text-ink-3">·</span> {formatCurrency(preview.amount)}
+                </span>
+              </>
+            )
+          )}
+        </div>
+      </Sheet>
+
+      <EntryForm isOpen={showManualForm} settings={settings} onClose={() => setShowManualForm(false)} onSaved={loadData} />
+
+      {editingEntry && (
         <EntryForm
           isOpen={!!editingEntry}
           initialEntry={editingEntry}
@@ -390,15 +353,7 @@ export const Today: React.FC = () => {
         />
       )}
 
-      {/* Event Form */}
-      {settings && (
-        <EventForm
-          isOpen={showEventForm}
-          settings={settings}
-          onClose={() => setShowEventForm(false)}
-          onSaved={loadData}
-        />
-      )}
+      <EventForm isOpen={showEventForm} settings={settings} onClose={() => setShowEventForm(false)} onSaved={loadData} />
     </div>
   );
 };
