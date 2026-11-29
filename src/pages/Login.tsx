@@ -19,6 +19,20 @@ export const Login: React.FC = () => {
 
   const normalizedEmail = email.trim().toLowerCase();
 
+  // A sign-in or invite link that was expired or already used lands here with the
+  // reason in the URL (#error=...). Explain it and clean the URL.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.hash.slice(1) || window.location.search.slice(1));
+    const code = params.get('error_code') || params.get('error');
+    if (!code) return;
+    setError(
+      code === 'otp_expired'
+        ? 'That sign-in link has expired or was already used. Enter your email to get a new one.'
+        : "That sign-in link didn't work. Enter your email to get a new one.",
+    );
+    window.history.replaceState(null, '', window.location.pathname);
+  }, []);
+
   // Resend countdown
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -37,13 +51,23 @@ export const Login: React.FC = () => {
     try {
       const { error: err } = await supabase.auth.signInWithOtp({
         email: normalizedEmail,
-        options: { shouldCreateUser: false }, // private app: no public sign-ups
+        options: {
+          shouldCreateUser: false, // private app: no public sign-ups
+          // The email may contain a sign-in link instead of a code: bring it back to this app.
+          emailRedirectTo: window.location.origin + '/',
+        },
       });
       if (err) {
         const msg = err.message.toLowerCase();
         if (msg.includes('signup') || msg.includes('not found') || msg.includes('not allowed')) {
           setError("This email doesn't have access. This app is private.");
-        } else if (err.status === 429 || msg.includes('rate') || msg.includes('seconds')) {
+        } else if (msg.includes('email rate limit')) {
+          // Supabase's built-in email service only sends a few emails per hour.
+          setError('Email limit reached for now. Supabase\'s free email service only sends a few emails an hour. Please try again later.');
+        } else if (/after (\d+) seconds?/.test(msg)) {
+          const secs = msg.match(/after (\d+) seconds?/)?.[1];
+          setError(`For security, please wait ${secs} seconds before requesting another email.`);
+        } else if (err.status === 429 || msg.includes('rate')) {
           setError('Too many attempts. Please wait a minute and try again.');
         } else {
           setError("Couldn't send the code. Check the email address and try again.");
@@ -109,10 +133,11 @@ export const Login: React.FC = () => {
             {step === 'success' && <>Welcome<br /><span className="italic text-ink-2">back.</span></>}
           </h1>
           <p className="text-[15px] text-ink-2 mt-4 leading-relaxed">
-            {step === 'email' && "Sign in with your email. We'll send you a 6-digit code, no password needed."}
+            {step === 'email' && "Sign in with your email. We'll email you a sign-in link or code, no password needed."}
             {step === 'code' && (
               <>
-                We sent a code to <span className="text-ink font-medium break-all">{normalizedEmail}</span>
+                We emailed <span className="text-ink font-medium break-all">{normalizedEmail}</span>. Tap the sign-in
+                link in it, or enter the 6-digit code if it has one.
               </>
             )}
             {step === 'success' && 'Opening your day…'}

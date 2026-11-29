@@ -11,5 +11,8 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
+    // Sign-in and invite emails link back with the session in the URL; pick it up on load.
+    detectSessionInUrl: true,
+    flowType: 'implicit',
   },
 });
