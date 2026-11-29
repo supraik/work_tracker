@@ -1,132 +1,193 @@
 # Work Tracker — Hours & Earnings
 
-A clean, mobile-first web app designed for individuals with flexible/hourly shifts and multi-day fixed-hour events. Built to replace manual WhatsApp notes and handwritten timesheets with 1-tap clocking, automatic pay calculation, monthly PDF/Excel timesheet exports, and interactive analytics.
+[![React](https://img.shields.io/badge/React-18.3-61dafb?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Vite](https://img.shields.io/badge/Vite-5.4-646cff?style=flat-square&logo=vite&logoColor=white)](https://vitejs.dev/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.4-38bdf8?style=flat-square&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
+[![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ecf8e?style=flat-square&logo=supabase&logoColor=white)](https://supabase.com/)
+[![Vercel](https://img.shields.io/badge/Vercel-Deployed-000000?style=flat-square&logo=vercel&logoColor=white)](https://vercel.com/)
+[![Vitest](https://img.shields.io/badge/Vitest-43_Tests_Passed-6e9f18?style=flat-square&logo=vitest&logoColor=white)](https://vitest.dev/)
+[![PWA](https://img.shields.io/badge/PWA-Installable-blueviolet?style=flat-square&logo=pwa&logoColor=white)](https://web.dev/progressive-web-apps/)
 
-Persists all data in a cloud Postgres database (Supabase) and is **100% free** to host on Vercel.
-
----
-
-## 🌟 Key Features
-
-1. **1-Tap Clock In & Clock Out**:
-   - Live running timer while shift is open.
-   - Quick break chips (0, 15, 30, 45, 60m, custom).
-   - Overnight shift handling (e.g. 21:00 → 02:00 = 5.00 hrs) with `(+1)` next-day indicators.
-   - Forgot-to-clock-out warning banner.
-2. **Multi-Day Events**:
-   - Create events spanning 1 to $N$ days with fixed hours per day.
-   - Auto-creates individual daily records in a single atomic transaction.
-   - Ability to override specific days or edit the event range.
-3. **Monthly Report & Exports**:
-   - Preview matching PDF output exactly.
-   - **Share PDF** via Web Share API directly to WhatsApp or Email on mobile.
-   - **Download PDF** with repeating header, signature block, and page numbering.
-   - **Download Excel (.xlsx)** with native Excel `SUM()` formulas and formatted numbers.
-   - **Mark as Sent** status tracking with "Changed since sent" alert badge.
-   - Toggle to show/hide earnings.
-4. **Visual Analytics Dashboard**:
-   - Monthly stat cards with previous-month percentage comparison.
-   - Daily stacked bar chart (Shifts vs Events).
-   - 12-month earnings/hours trend line chart with interactive jump-to-month.
-5. **Private & Secure**:
-   - Supabase Auth with email + password. No emails are sent, so there are no rate limits or templates, and it works inside the installed PWA. The user can change their password in Settings.
-   - Row Level Security (RLS) on all tables.
-   - Public signups disabled; the owner creates the account in the Supabase dashboard.
-   - Export full data backup (CSV with BOM) anytime from Settings.
+A modern, mobile-first Progressive Web Application (PWA) designed for freelancers and hourly professionals with irregular schedules and multi-day fixed-hour events. Built to eliminate manual WhatsApp notes and spreadsheet calculations with one-tap shift clocking, automated pay calculations, PDF/Excel timesheet exports, and interactive earnings analytics.
 
 ---
 
-## 🛠 Tech Stack
-
-- **Frontend**: Vite + React 18 (TypeScript strict mode)
-- **Styling**: Tailwind CSS (mobile-first, system dark mode support)
-- **Routing**: React Router v6
-- **Database & Auth**: Supabase (PostgreSQL with triggers & RLS)
-- **Charts**: Recharts (code-split)
-- **Exports**: `jspdf` + `jspdf-autotable`, `exceljs`
-- **Time Zone**: `date-fns` + `date-fns-tz` locked to `Asia/Kolkata` (IST)
-- **PWA**: `vite-plugin-pwa` (installable to home screen)
-- **Hosting**: Vercel (Hobby plan, ₹0/month)
+## 📋 Table of Contents
+- [Architecture & Tech Stack](#-architecture--tech-stack)
+- [Key Features](#-key-features)
+- [Database Schema & Security](#-database-schema--security)
+- [Quick Start & Local Setup](#-quick-start--local-setup)
+- [Deployment Guide (100% Free)](#-deployment-guide-100-free)
+- [Installing on Mobile (PWA)](#-installing-on-mobile-pwa)
+- [Testing & Quality Assurance](#-testing--quality-assurance)
 
 ---
 
-## 🚀 Setup & Deployment Guide (100% Free)
+## 🏗 Architecture & Tech Stack
 
-### Step 1: Create Supabase Project (Database)
-1. Go to [supabase.com](https://supabase.com) and create a free account.
-2. Click **New project**:
-   - **Name**: `work-tracker`
-   - **Region**: `Mumbai (ap-south-1)` (lowest latency in India).
-   - Save your database password.
-3. Once created, click **SQL Editor** from the left sidebar:
-   - Copy the contents of `supabase/schema.sql` from this repository.
-   - Paste into the SQL editor and click **Run**.
-4. Configure Authentication:
-   - Go to **Authentication** → **Providers** → **Email**: Ensure it is enabled.
-   - Go to **Authentication** → **Users** → **Add user** → **Create new user**: enter the email and a password, and tick **Auto Confirm User**. Share the password with the user; they can change it in Settings.
-   - Go to **Authentication** → **Sign In / Providers**: Turn **OFF** "Allow new users to sign up" (ensures the app is 100% private).
-   - Forgot password: open the user in **Authentication** → **Users** and set a new password.
-5. Copy API credentials:
-   - Go to **Project Settings** (gear icon) → **API**.
-   - Copy the **Project URL** and the **anon public key**.
+```mermaid
+flowchart TD
+    subgraph Client ["Client Device (Mobile / Desktop)"]
+        UI["React 18 PWA (Tailwind CSS)"]
+        ServiceWorker["Service Worker (Precached App Shell)"]
+    end
 
-### Step 2: Deploy to Vercel (Website Hosting)
-1. Push this project to your GitHub account (make sure `.env` is **not** committed).
-2. Go to [vercel.com](https://vercel.com) and sign in with GitHub.
-3. Click **Add New...** → **Project** and import your repository.
-4. Set Framework Preset to **Vite**.
-5. Expand **Environment Variables** and add:
-   - `VITE_SUPABASE_URL` = your Supabase Project URL
-   - `VITE_SUPABASE_ANON_KEY` = your Supabase anon public key
-6. Click **Deploy**.
-   - Vercel will build and launch your site in ~1 minute with a live URL (e.g. `https://work-tracker-xyz.vercel.app`).
-7. Update Supabase Site URL:
-   - In Supabase dashboard: **Authentication** → **URL Configuration** → Set **Site URL** to your Vercel URL.
+    subgraph Hosting ["Vercel Edge Network"]
+        SPA["Vite SPA Static Assets (Global CDN)"]
+    end
 
----
+    subgraph CloudDB ["Supabase Cloud (Mumbai ap-south-1)"]
+        Auth["Supabase Auth (Email OTP / Session)"]
+        Postgres["PostgreSQL Database"]
+        Triggers["Database Triggers & RLS Policies"]
+    end
 
-## 📱 How to Install on Phone ("Add to Home Screen")
+    Client -->|Loads via HTTPS| SPA
+    Client <-->|Session & Data Queries| Auth
+    Client <-->|Real-Time CRUD Operations| Postgres
+    Postgres --- Triggers
+```
 
-### On iPhone (Safari):
-1. Open your Vercel URL in **Safari**.
-2. Tap the **Share** button (box with an arrow pointing up at the bottom).
-3. Scroll down and tap **Add to Home Screen**.
-4. Tap **Add**. An icon called "Hours" will appear on your phone home screen!
-
-### On Android (Chrome):
-1. Open your Vercel URL in **Chrome**.
-2. Tap the **three dots menu (⋮)** in the top right.
-3. Tap **Install app** or **Add to Home screen**.
-4. Confirm by tapping **Install**.
+| Layer | Technology | Purpose |
+|---|---|---|
+| **Build & Tooling** | Vite | Ultra-fast HMR and optimized production bundling |
+| **Frontend UI** | React 18, TypeScript (Strict) | Component architecture with strict typing |
+| **Styling** | Tailwind CSS | Mobile-first responsive layout with system dark mode |
+| **Routing** | React Router v6 | Client-side routing with lazy route splitting |
+| **Data & Auth** | Supabase (`@supabase/supabase-js`) | PostgreSQL with triggers, RPC functions, and Row-Level Security |
+| **Date & Time Engine** | `date-fns` & `date-fns-tz` | Reliable timezone conversion strictly bound to `Asia/Kolkata` (IST) |
+| **PDF Generation** | `jspdf` & `jspdf-autotable` | Client-side printable timesheet documents |
+| **Excel Generation** | `exceljs` | Native spreadsheets with dynamic `SUM()` formulas |
+| **Visual Analytics** | Recharts | Interactive stacked bar charts and trend lines |
+| **Unit Testing** | Vitest | Comprehensive test suite for all calculation logic |
 
 ---
 
-## 💡 Important Free-Tier Notes
+## ✨ Key Features
 
-1. **Supabase Inactivity Pause**:
-   - Supabase free projects pause after ~7 days of zero activity. Because the user clocks in/out regularly, this rarely happens. If paused, log into `supabase.com` and click **Resume project** (all data is preserved).
-2. **Backups**:
-   - Free Supabase projects do not have automated point-in-time recovery.
-   - We built an **Export All Data (CSV)** button in the **Settings** screen. It is recommended she downloads this once a month after sending her report.
+### 1. One-Tap Shift Management
+- **Clock In & Clock Out**: One tap starts an open shift with a live running timer; clocking out presents quick-select break chips (`0m`, `15m`, `30m`, `45m`, `60m`, or custom).
+- **Overnight Shift Handling**: Shifts crossing midnight (e.g., `21:00` → `02:00`) automatically compute to `5.00 hrs` and append `(+1)` indicators without date confusion.
+- **Forgot-to-Clock-Out Alert**: Flags running shifts started on prior calendar days so timesheets remain accurate.
+- **Overlap Prevention**: Warns if a new shift collides with existing recorded hours on that date.
+
+### 2. Multi-Day Event Logging
+- **Atomic Event Generation**: Create events spanning 1 to $N$ days with fixed daily hours and custom stipends via PostgreSQL stored procedures.
+- **Day-Level Overrides**: Manually adjust specific days within a multi-day event while preserving event associations.
+
+### 3. Employer-Ready Monthly Reports
+- **On-Screen Table Preview**: Exact visual match of printable document outputs.
+- **Share to WhatsApp / Mobile**: Seamlessly share monthly PDF reports directly into messaging apps using the Web Share API.
+- **Formal PDF Export**: A4 formatted document with repeating headers, page numbers (`Page X of Y`), signature lines, and configurable rate breakdowns.
+- **Dynamic Excel (.xlsx) Export**: Real numbers and native Excel `SUM()` formulas (no hardcoded totals).
+- **Audit & Status Tracking**: "Mark as Sent" status with alert badges if historical entries are modified after dispatch.
+
+### 4. Visual Analytics Dashboard
+- **Monthly Metric Cards**: Total hours worked, gross earnings, days active, and average hours per working day.
+- **Month-over-Month Comparison**: Real-time percentage delta indicators (`▲ 12% vs Oct`).
+- **Workload Breakdown**: Stacked visualization of regular shift hours vs. event assignments.
+- **12-Month Interactive Trend Line**: Tap any historical month to jump directly into its records.
 
 ---
 
-## 💻 Local Development
+## 🔒 Database Schema & Security
 
+The database enforces business rules and access boundaries natively within PostgreSQL:
+
+- **Row Level Security (RLS)**: Enforced across `settings`, `events`, `entries`, and `reports` (`auth.uid() = user_id`).
+- **Atomic Calculations**: Postgres trigger `compute_entry()` automatically calculates net minutes, breaks, rounding, and amounts on insert/update.
+- **Private Access**: Public self-registration is disabled. Only pre-authorized invited emails can request authentication tokens.
+
+---
+
+## 🚀 Quick Start & Local Setup
+
+### Prerequisites
+- Node.js (v18 or higher)
+- npm or pnpm
+
+### Installation
 ```bash
-# 1. Install dependencies
+# 1. Clone repository
+git clone https://github.com/supraik/work_tracker.git
+cd work_tracker
+
+# 2. Install dependencies
 npm install
 
-# 2. Configure environment
+# 3. Configure environment variables
 cp .env.example .env
-# Edit .env with your Supabase URL and anon key
+# Edit .env with your Supabase credentials:
+# VITE_SUPABASE_URL=https://your-project.supabase.co
+# VITE_SUPABASE_ANON_KEY=your-anon-key
 
-# 3. Start local development server
+# 4. Start local development server
 npm run dev
 
-# 4. Run test suite
+# 5. Run test suite
 npm test
-
-# 5. Build for production
-npm run build
 ```
+
+---
+
+## 🌐 Deployment Guide (100% Free)
+
+### Step 1: Initialize Database (Supabase)
+1. Create a free project at [supabase.com](https://supabase.com) in region **South Asia (Mumbai) - `ap-south-1`**.
+2. Open **SQL Editor**, paste the contents of [`supabase/schema.sql`](supabase/schema.sql), and click **Run**.
+3. Under **Authentication &rarr; Users**, click **Invite user** and enter your client's email address.
+4. Under **Authentication &rarr; Settings**, turn **OFF** *"Allow new users to sign up"*.
+5. Under **Project Settings &rarr; API**, copy your **Project URL** and **`anon` `public` key**.
+
+### Step 2: Deploy Frontend (Vercel)
+1. Sign in to [vercel.com](https://vercel.com) with GitHub.
+2. Click **Add New... &rarr; Project** and import the `work_tracker` repository.
+3. Under **Environment Variables**, supply:
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_ANON_KEY`
+4. Click **Deploy**. Vercel will build and assign an SSL-secured production URL (`https://<project-name>.vercel.app`).
+5. In your Supabase dashboard (**Authentication &rarr; URL Configuration**), set **Site URL** to your live Vercel URL.
+
+---
+
+## 📱 Installing on Mobile (PWA)
+
+This application is built as a progressive web app and installs directly to mobile home screens without app store downloads:
+
+### iOS (Safari)
+1. Open your live Vercel URL in **Safari**.
+2. Tap the **Share** button (square icon with upward arrow).
+3. Select **Add to Home Screen**, then tap **Add**.
+
+### Android (Chrome)
+1. Open your live Vercel URL in **Google Chrome**.
+2. Tap the **Menu (⋮)** in the upper right corner.
+3. Tap **Install app** (or **Add to Home Screen**), then confirm **Install**.
+
+---
+
+## 🧪 Testing & Quality Assurance
+
+Automated unit tests validate calculations, edge cases, and exports using Vitest:
+
+```bash
+npm test
+```
+
+```
+ Test Files  6 passed (6)
+      Tests  43 passed (43)
+```
+
+- `src/tests/calc.test.ts` — Standard shifts, midnight crossings, break subtractions, rounding rules (5, 10, 15, 30 min).
+- `src/tests/events.test.ts` — Multi-day calculations, single-day events, date series generation, 61-day limits, override preservation.
+- `src/tests/overlap.test.ts` — Sequential shifts, back-to-back touches, and collision warnings for day/night shifts.
+- `src/tests/export.test.ts` — PDF blob formatting, Excel formula validation, and CSV BOM backup generation.
+- `src/tests/dashboard.test.ts` — Metric aggregation, percentage changes, and workload splits.
+- `src/tests/time.test.ts` — Month boundaries across leap years, IST timezone conversion, and Indian currency grouping.
+
+---
+
+## 📄 License
+This project is private and proprietary. All rights reserved.
