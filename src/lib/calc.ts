@@ -84,6 +84,26 @@ export function checkIsOvernight(inTime: string, outTime: string): boolean {
 }
 
 /**
+ * Checks whether two shifts overlap in time, including overnight shifts.
+ */
+export function isShiftTimeOverlapping(
+  inA: string,
+  outA: string,
+  inB: string,
+  outB: string
+): boolean {
+  const startA = timeToMinutes(inA);
+  let endA = timeToMinutes(outA);
+  if (endA < startA) endA += 1440;
+
+  const startB = timeToMinutes(inB);
+  let endB = timeToMinutes(outB);
+  if (endB < startB) endB += 1440;
+
+  return Math.max(startA, startB) < Math.min(endA, endB);
+}
+
+/**
  * Calculates earnings for given hours and rate.
  */
 export function calculateAmount(hours: number, rate: number): number {

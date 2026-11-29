@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import type { Entry, MonthlySummary } from '../lib/types';
 import { todayIST, timeIST, getMonthBoundsIST } from '../lib/time';
-import { timeToMinutes } from '../lib/calc';
+import { timeToMinutes, isShiftTimeOverlapping } from '../lib/calc';
 
 export async function getOpenShift(): Promise<Entry | null> {
   const { data: { user } } = await supabase.auth.getUser();
@@ -312,15 +312,7 @@ export async function checkShiftOverlap(
       if (excludeId && item.id === excludeId) continue;
       if (!item.in_time || !item.out_time) continue;
 
-      const itemIn = timeToMinutes(item.in_time);
-      let itemOut = timeToMinutes(item.out_time);
-      if (itemOut < itemIn) itemOut += 1440;
-
-      // Check overlap: max(startA, startB) < min(endA, endB)
-      const maxStart = Math.max(newIn, itemIn);
-      const minEnd = Math.min(newOut, itemOut);
-
-      if (maxStart < minEnd) {
+      if (isShiftTimeOverlapping(inTime, outTime, item.in_time, item.out_time)) {
         return `${item.in_time.slice(0, 5)}–${item.out_time.slice(0, 5)}`;
       }
     }
