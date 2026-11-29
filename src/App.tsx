@@ -5,6 +5,7 @@ import { LoadingSpinner } from './components/LoadingSpinner';
 import { Splash } from './components/Splash';
 import { Layout } from './components/Layout';
 import { AppProvider, useApp } from './context/AppContext';
+import { isSupabaseConfigured } from './lib/supabase';
 import { Login } from './pages/Login';
 import { Welcome } from './pages/Welcome';
 import { Today } from './pages/Today';
@@ -109,7 +110,17 @@ const AppRoutes: React.FC = () => {
   );
 };
 
-export const App: React.FC = () => (
+/** Shown when the build has no Supabase settings, instead of a frozen splash screen. */
+const NotConfigured: React.FC = () => (
+  <Splash
+    message="This app isn't connected to its database yet. If you deployed it, add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to the hosting environment variables and redeploy."
+  />
+);
+
+export const App: React.FC = () =>
+  !isSupabaseConfigured ? (
+    <NotConfigured />
+  ) : (
   <ToastProvider>
     <AppProvider>
       <BrowserRouter>
