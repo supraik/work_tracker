@@ -9,22 +9,23 @@
 [![Vitest](https://img.shields.io/badge/Vitest-43_Tests_Passed-6e9f18?style=flat-square&logo=vitest&logoColor=white)](https://vitest.dev/)
 [![PWA](https://img.shields.io/badge/PWA-Installable-blueviolet?style=flat-square&logo=pwa&logoColor=white)](https://web.dev/progressive-web-apps/)
 
-A modern, mobile-first Progressive Web Application (PWA) designed for freelancers and hourly professionals with irregular schedules and multi-day fixed-hour events. Built to eliminate manual WhatsApp notes and spreadsheet calculations with one-tap shift clocking, automated pay calculations, PDF/Excel timesheet exports, and interactive earnings analytics.
+A modern, mobile-first Progressive Web Application (PWA) designed for freelancers and hourly professionals with irregular schedules and multi-day fixed-hour events. Built to replace manual messaging notes and spreadsheet calculations with one-tap shift clocking, automated pay calculations, PDF/Excel timesheet exports, and interactive earnings analytics.
 
 ---
 
-## 📋 Table of Contents
-- [Architecture & Tech Stack](#-architecture--tech-stack)
-- [Key Features](#-key-features)
-- [Database Schema & Security](#-database-schema--security)
-- [Quick Start & Local Setup](#-quick-start--local-setup)
-- [Deployment Guide (100% Free)](#-deployment-guide-100-free)
-- [Installing on Mobile (PWA)](#-installing-on-mobile-pwa)
-- [Testing & Quality Assurance](#-testing--quality-assurance)
+## Table of Contents
+- [Architecture and Tech Stack](#architecture-and-tech-stack)
+- [Key Features](#key-features)
+- [Database Schema and Security](#database-schema-and-security)
+- [Quick Start and Local Setup](#quick-start-and-local-setup)
+- [Deployment Guide](#deployment-guide)
+- [Installing on Mobile (PWA)](#installing-on-mobile-pwa)
+- [Testing and Quality Assurance](#testing-and-quality-assurance)
+- [License](#license)
 
 ---
 
-## 🏗 Architecture & Tech Stack
+## Architecture and Tech Stack
 
 ```mermaid
 flowchart TD
@@ -38,7 +39,7 @@ flowchart TD
     end
 
     subgraph CloudDB ["Supabase Cloud (Mumbai ap-south-1)"]
-        Auth["Supabase Auth (Email OTP / Session)"]
+        Auth["Supabase Auth (Session / User Management)"]
         Postgres["PostgreSQL Database"]
         Triggers["Database Triggers & RLS Policies"]
     end
@@ -51,12 +52,12 @@ flowchart TD
 
 | Layer | Technology | Purpose |
 |---|---|---|
-| **Build & Tooling** | Vite | Ultra-fast HMR and optimized production bundling |
+| **Build & Tooling** | Vite | Fast HMR and optimized production bundling |
 | **Frontend UI** | React 18, TypeScript (Strict) | Component architecture with strict typing |
 | **Styling** | Tailwind CSS | Mobile-first responsive layout with system dark mode |
 | **Routing** | React Router v6 | Client-side routing with lazy route splitting |
 | **Data & Auth** | Supabase (`@supabase/supabase-js`) | PostgreSQL with triggers, RPC functions, and Row-Level Security |
-| **Date & Time Engine** | `date-fns` & `date-fns-tz` | Reliable timezone conversion strictly bound to `Asia/Kolkata` (IST) |
+| **Date & Time Engine** | `date-fns` & `date-fns-tz` | Reliable timezone conversion bound to `Asia/Kolkata` (IST) |
 | **PDF Generation** | `jspdf` & `jspdf-autotable` | Client-side printable timesheet documents |
 | **Excel Generation** | `exceljs` | Native spreadsheets with dynamic `SUM()` formulas |
 | **Visual Analytics** | Recharts | Interactive stacked bar charts and trend lines |
@@ -64,44 +65,44 @@ flowchart TD
 
 ---
 
-## ✨ Key Features
+## Key Features
 
-### 1. One-Tap Shift Management
-- **Clock In & Clock Out**: One tap starts an open shift with a live running timer; clocking out presents quick-select break chips (`0m`, `15m`, `30m`, `45m`, `60m`, or custom).
-- **Overnight Shift Handling**: Shifts crossing midnight (e.g., `21:00` → `02:00`) automatically compute to `5.00 hrs` and append `(+1)` indicators without date confusion.
-- **Forgot-to-Clock-Out Alert**: Flags running shifts started on prior calendar days so timesheets remain accurate.
+### 1. Shift Management
+- **Clock In and Clock Out**: One tap starts an open shift with a live running timer. Clocking out provides configurable break deductions (0m, 15m, 30m, 45m, 60m, or custom).
+- **Overnight Shift Calculations**: Shifts crossing midnight (for example, 21:00 to 02:00) automatically compute to 5.00 hours and append (+1) indicators without date confusion.
+- **Unclosed Shift Detection**: Identifies and flags active shifts started on prior calendar days so records remain accurate.
 - **Overlap Prevention**: Warns if a new shift collides with existing recorded hours on that date.
 
 ### 2. Multi-Day Event Logging
-- **Atomic Event Generation**: Create events spanning 1 to $N$ days with fixed daily hours and custom stipends via PostgreSQL stored procedures.
-- **Day-Level Overrides**: Manually adjust specific days within a multi-day event while preserving event associations.
+- **Atomic Event Generation**: Create events spanning 1 to N days with fixed daily hours and custom stipends via PostgreSQL stored procedures.
+- **Day-Level Overrides**: Manually adjust specific days within a multi-day event while preserving parent event associations.
 
-### 3. Employer-Ready Monthly Reports
-- **On-Screen Table Preview**: Exact visual match of printable document outputs.
-- **Share to WhatsApp / Mobile**: Seamlessly share monthly PDF reports directly into messaging apps using the Web Share API.
-- **Formal PDF Export**: A4 formatted document with repeating headers, page numbers (`Page X of Y`), signature lines, and configurable rate breakdowns.
-- **Dynamic Excel (.xlsx) Export**: Real numbers and native Excel `SUM()` formulas (no hardcoded totals).
-- **Audit & Status Tracking**: "Mark as Sent" status with alert badges if historical entries are modified after dispatch.
+### 3. Monthly Reports and Timesheets
+- **On-Screen Table Preview**: Matches printable document outputs.
+- **Share to Messaging and Mobile**: Share monthly PDF reports directly into messaging applications using the Web Share API.
+- **Formal PDF Export**: A4 formatted document with repeating headers, page numbers (Page X of Y), signature lines, and configurable rate breakdowns.
+- **Dynamic Excel (.xlsx) Export**: Real numbers and native Excel SUM() formulas without hardcoded totals.
+- **Audit and Status Tracking**: Sent status tracking with alert badges if historical entries are modified after dispatch.
 
 ### 4. Visual Analytics Dashboard
 - **Monthly Metric Cards**: Total hours worked, gross earnings, days active, and average hours per working day.
-- **Month-over-Month Comparison**: Real-time percentage delta indicators (`▲ 12% vs Oct`).
-- **Workload Breakdown**: Stacked visualization of regular shift hours vs. event assignments.
-- **12-Month Interactive Trend Line**: Tap any historical month to jump directly into its records.
+- **Month-over-Month Comparison**: Real-time percentage delta indicators against the prior period.
+- **Workload Breakdown**: Stacked visualization of regular shift hours versus event assignments.
+- **12-Month Interactive Trend Line**: Direct navigation to historical monthly records by clicking data points.
 
 ---
 
-## 🔒 Database Schema & Security
+## Database Schema and Security
 
 The database enforces business rules and access boundaries natively within PostgreSQL:
 
 - **Row Level Security (RLS)**: Enforced across `settings`, `events`, `entries`, and `reports` (`auth.uid() = user_id`).
-- **Atomic Calculations**: Postgres trigger `compute_entry()` automatically calculates net minutes, breaks, rounding, and amounts on insert/update.
-- **Private Access**: Public self-registration is disabled. Only pre-authorized invited emails can request authentication tokens.
+- **Atomic Calculations**: Database trigger `compute_entry()` automatically calculates net minutes, breaks, rounding, and amounts on insert or update.
+- **Private Access**: Public self-registration is disabled. Only pre-authorized invited emails can authenticate.
 
 ---
 
-## 🚀 Quick Start & Local Setup
+## Quick Start and Local Setup
 
 ### Prerequisites
 - Node.js (v18 or higher)
@@ -131,43 +132,43 @@ npm test
 
 ---
 
-## 🌐 Deployment Guide (100% Free)
+## Deployment Guide
 
 ### Step 1: Initialize Database (Supabase)
-1. Create a free project at [supabase.com](https://supabase.com) in region **South Asia (Mumbai) - `ap-south-1`**.
-2. Open **SQL Editor**, paste the contents of [`supabase/schema.sql`](supabase/schema.sql), and click **Run**.
-3. Under **Authentication &rarr; Users**, click **Invite user** and enter your client's email address.
-4. Under **Authentication &rarr; Settings**, turn **OFF** *"Allow new users to sign up"*.
-5. Under **Project Settings &rarr; API**, copy your **Project URL** and **`anon` `public` key**.
+1. Create a project at supabase.com in region `ap-south-1` (Mumbai).
+2. Open **SQL Editor**, paste the contents of `supabase/schema.sql`, and execute.
+3. Under **Authentication > Users**, invite the authorized user email.
+4. Under **Authentication > Settings**, disable public signups.
+5. Under **Project Settings > API**, copy the Project URL and anon public key.
 
 ### Step 2: Deploy Frontend (Vercel)
-1. Sign in to [vercel.com](https://vercel.com) with GitHub.
-2. Click **Add New... &rarr; Project** and import the `work_tracker` repository.
-3. Under **Environment Variables**, supply:
+1. Sign in to vercel.com with GitHub.
+2. Import the `work_tracker` repository.
+3. In **Environment Variables**, supply:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
-4. Click **Deploy**. Vercel will build and assign an SSL-secured production URL (`https://<project-name>.vercel.app`).
-5. In your Supabase dashboard (**Authentication &rarr; URL Configuration**), set **Site URL** to your live Vercel URL.
+4. Deploy the application.
+5. In Supabase (**Authentication > URL Configuration**), set **Site URL** to the live Vercel URL.
 
 ---
 
-## 📱 Installing on Mobile (PWA)
+## Installing on Mobile (PWA)
 
-This application is built as a progressive web app and installs directly to mobile home screens without app store downloads:
+This application is built as a progressive web app and installs directly to mobile home screens without store downloads:
 
 ### iOS (Safari)
-1. Open your live Vercel URL in **Safari**.
-2. Tap the **Share** button (square icon with upward arrow).
-3. Select **Add to Home Screen**, then tap **Add**.
+1. Open the production URL in Safari.
+2. Tap the Share button.
+3. Select "Add to Home Screen", then tap "Add".
 
 ### Android (Chrome)
-1. Open your live Vercel URL in **Google Chrome**.
-2. Tap the **Menu (⋮)** in the upper right corner.
-3. Tap **Install app** (or **Add to Home Screen**), then confirm **Install**.
+1. Open the production URL in Chrome.
+2. Tap the browser menu.
+3. Select "Install app" or "Add to Home Screen", then confirm.
 
 ---
 
-## 🧪 Testing & Quality Assurance
+## Testing and Quality Assurance
 
 Automated unit tests validate calculations, edge cases, and exports using Vitest:
 
@@ -180,14 +181,14 @@ npm test
       Tests  43 passed (43)
 ```
 
-- `src/tests/calc.test.ts` — Standard shifts, midnight crossings, break subtractions, rounding rules (5, 10, 15, 30 min).
-- `src/tests/events.test.ts` — Multi-day calculations, single-day events, date series generation, 61-day limits, override preservation.
-- `src/tests/overlap.test.ts` — Sequential shifts, back-to-back touches, and collision warnings for day/night shifts.
-- `src/tests/export.test.ts` — PDF blob formatting, Excel formula validation, and CSV BOM backup generation.
-- `src/tests/dashboard.test.ts` — Metric aggregation, percentage changes, and workload splits.
-- `src/tests/time.test.ts` — Month boundaries across leap years, IST timezone conversion, and Indian currency grouping.
+- `src/tests/calc.test.ts`: Standard shifts, midnight crossings, break subtractions, rounding rules (5, 10, 15, 30 min).
+- `src/tests/events.test.ts`: Multi-day calculations, single-day events, date series generation, 61-day limits, override preservation.
+- `src/tests/overlap.test.ts`: Sequential shifts, back-to-back touches, and collision warnings for day/night shifts.
+- `src/tests/export.test.ts`: PDF blob formatting, Excel formula validation, and CSV BOM backup generation.
+- `src/tests/dashboard.test.ts`: Metric aggregation, percentage changes, and workload splits.
+- `src/tests/time.test.ts`: Month boundaries across leap years, IST timezone conversion, and Indian currency grouping.
 
 ---
 
-## 📄 License
-This project is private and proprietary. All rights reserved.
+## License
+Private and proprietary. All rights reserved.
